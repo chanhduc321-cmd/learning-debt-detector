@@ -162,6 +162,99 @@ async function readIssueProperty(issueKey, propKey) {
 // 2. Jira & Confluence readers
 // =============================================================================
 
+/** Loads one issue and its visible discussion for a read-only Rovo review. */
+export async function loadDiscussionContext(issueKey) {
+  const fields = 'summary,description';
+  const issueRes = await readJsonAsUser('jira', route`/rest/api/3/issue/${issueKey}?fields=${fields}`);
+  if (issueRes.status !== 'ok') return issueRes;
+
+  const issue = issueRes.data;
+  const [failureClass, siteOrigin] = await Promise.all([
+    readIssueProperty(issue.key, 'ldd.failureClass'),
+    resolveSiteOrigin(null, issue.self),
+  ]);
+  if (!siteOrigin) return { status: 'unavailable' };
+
+  const url = `${siteOrigin}/browse/${encodeURIComponent(issue.key)}`;
+  const description = extractAdfText(issue.fields?.description).trim();
+  const descriptionLimit = 6000;
+  const pageSize = 50;
+  const commentLimit = 150;
+  // Keep the chronological prefix small enough for the agent to review. Stop
+  // before a comment that would exceed the budget and disclose missing context.
+  const discussionLimit = 24000;
+  const comments = [];
+  const seen = new Set();
+  let discussionSize = 0;
+  let startAt = 0;
+  let visibleComments = 0;
+
+  while (startAt < commentLimit) {
+    const page = await readJsonAsUser(
+      'jira',
+      route`/rest/api/3/issue/${issue.key}/comment?startAt=${startAt}&maxResults=${pageSize}&orderBy=created`,
+    );
+    if (page.status !== 'ok') return page;
+    const { comments: entries, total } = page.data;
+    if (!Array.isArray(entries) || !Number.isInteger(total) || total < 0) {
+      return { status: 'unavailable' };
+    }
+    visibleComments = total;
+
+    for (const entry of entries) {
+      const id = String(entry.id);
+      if (seen.has(id)) continue;
+      const comment = {
+        id,
+        url: `${url}?focusedCommentId=${encodeURIComponent(id)}`,
+        author: (entry.author?.displayName || '').slice(0, 200) || null,
+        created: entry.created,
+        updated: entry.updated,
+        text: extractAdfText(entry.body).trim(),
+      };
+      const size = JSON.stringify(comment).length;
+      if (comments.length === commentLimit || discussionSize + size > discussionLimit) {
+        // A very large first comment should still be represented, with an
+        // explicit truncation marker so it cannot count as fully reviewed.
+        if (comments.length === 0) {
+          comments.push({ ...comment, text: comment.text.slice(0, 6000), truncated: true });
+        }
+        return buildContext(false);
+      }
+      comments.push(comment);
+      seen.add(id);
+      discussionSize += size;
+    }
+
+    startAt += entries.length;
+    if (startAt >= total || entries.length === 0) break;
+  }
+
+  return buildContext(comments.length === visibleComments);
+
+  function buildContext(commentsComplete) {
+    return {
+      status: 'ok',
+      issue: {
+        key: issue.key,
+        url,
+        summary: issue.fields?.summary || '',
+        description: description.slice(0, descriptionLimit),
+      },
+      failureClass: failureClass?.classId
+        ? { classId: failureClass.classId, name: failureClass.name }
+        : null,
+      comments,
+      coverage: {
+        includedComments: comments.length,
+        visibleComments,
+        commentsComplete,
+        descriptionTruncated: description.length > descriptionLimit,
+      },
+    };
+  }
+}
+
 /**
  * Normalizes a Jira issue + `ldd.*` properties into the shared model consumed
  * by `evaluateLearningStatus` across both the Issue Panel and Project Dashboard.

@@ -12,14 +12,34 @@
  *   3. `linkEvidence`          - Validates verification evidence through the
  *                                deterministic Rule Engine before persisting on
  *                                a Jira corrective action (`asUser()`).
+ *   4. `reviewTicketDiscussion` - Gives Rovo the visible Jira discussion to
+ *                                review from an SA or PM perspective.
  * -----------------------------------------------------------------------------
  */
 
 import {
   attachVerificationEvidence,
+  loadDiscussionContext,
   loadLearningContext,
 } from './services/atlassian-data.js';
 import { evaluateLearningStatus } from './rules/learning-rules.js';
+
+/** Rovo interprets the discussion. This action only retrieves its sources. */
+export async function reviewTicketDiscussion(payload) {
+  const issueKey = String(payload?.issueKey ?? '').trim().toUpperCase();
+  const perspective = String(payload?.perspective ?? '').trim().toLowerCase();
+  if (!/^[A-Z][A-Z0-9_]*-\d+$/.test(issueKey) || !['sa', 'pm'].includes(perspective)) {
+    return { status: 'invalid_input', message: 'Provide a Jira issue key and choose SA or PM.' };
+  }
+
+  try {
+    return { ...(await loadDiscussionContext(issueKey)), perspective };
+  } catch {
+    // Jira error bodies can include user content. Keep the retry response generic.
+    console.warn('[reviewTicketDiscussion] unable to read Jira discussion');
+    return { status: 'unavailable', message: 'Could not load the Jira discussion. Please try again.' };
+  }
+}
 
 /**
  * Rovo action: `get-learning-timeline`.
