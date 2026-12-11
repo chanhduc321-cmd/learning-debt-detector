@@ -1,0 +1,10 @@
+{
+  "name": "learning-debt-detector",
+  "version": "1.0.0",
+  "description": "Rovo-powered Atlassian Forge app that surfaces unverified post-incident corrective actions before failures recur.",
+  "main": "index.js",
+  "scripts": {
+    "test": "node --test tests/learning-rules.test.mjs"
+  },
+  "private": true
+}

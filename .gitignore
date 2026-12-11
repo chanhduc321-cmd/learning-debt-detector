@@ -1,0 +1,16 @@
+node_modules/
+.idea/
+
+/.forge/
+
+# Environment & logs
+.env
+.env.local
+.env.*.local
+*.log
+.DS_Store
+Thumbs.db
+
+# Seed script secrets and output
+scripts/seed/.env.seed
+scripts/seed/seed-output.json

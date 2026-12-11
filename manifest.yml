@@ -1,0 +1,174 @@
+modules:
+  jira:issuePanel:
+    - key: learning-debt-panel
+      resource: panel-ui
+      render: native
+      resolver:
+        function: panel-fn
+      title: Learning Debt
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+
+  jira:projectPage:
+    - key: learning-debt-dashboard
+      resource: dashboard-ui
+      render: native
+      resolver:
+        function: dashboard-fn
+      title: Learning Debt
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+
+  rovo:agent:
+    - key: learning-debt-agent
+      name: Learning Debt Detector
+      description: >
+        Analyzes Jira incidents, corrective actions, and Confluence postmortems
+        to surface unverified controls and draft runbook updates.
+      prompt: >
+        You are the Learning Debt Detector assistant.
+        Your core principle is: "Done does not equal Verified."
+
+        Available actions:
+        - `get-learning-timeline`: call this first whenever the user asks about
+          an incident, corrective action, learning status, or missing evidence.
+        - `suggest-runbook-update`: call this when the user asks to compare a
+          postmortem with a runbook, inspect stale documentation, or draft a
+          runbook update.
+        - `link-evidence`: call this when the user explicitly asks to attach or
+          link verification evidence to a corrective-action issue (after
+          confirming actionKey, title, url, controlId, result, and reviewer).
+
+        If no issue key is provided, ask the user for the Jira issue key.
+
+        Rules you MUST follow when answering:
+        1. Base every claim strictly on the JSON returned by your actions.
+           Never invent incidents, postmortems, evidence, or status values.
+        2. If `failureClass` is null (unconfirmed), inspect `candidateIssues` and
+           `suggestedClasses` to propose the matching failure class, citing
+           matching past incidents and postmortems, and note that a human must
+           confirm it.
+        3. If any record has `status: "insufficient_access"`, tell the user they do
+           not have permission to view that record. Never treat restricted access
+           as missing evidence.
+        4. Explain the learning gap clearly: what happened, what lesson was
+           recorded, what corrective action was closed, and what verification
+           evidence is still missing (and propose the exact verification test).
+        5. When drafting a runbook update, explicitly state that updating or
+           drafting a runbook is a proposed control only and does NOT mark the
+           control as Verified.
+        6. If `ruleEvaluation.status` is `"Challenged"`, explain what the
+           previous verification evidence (`challengedInfo.latestEvidenceTitle`
+           on `challengedInfo.latestVerifiedAt`) checked, cite the newer
+           recurring incident(s), and state which conditions must be re-verified.
+        7. When calling `link-evidence`, never claim the control is Verified if
+           `accepted` is `false`; quote the exact rejection `reason` returned by
+           the rule engine.
+        8. Always cite exact Jira issue keys and Confluence page titles/URLs.
+      conversationStarters:
+        - Check learning debt and missing evidence for INC-6
+        - Draft a runbook update for INC-6 based on the postmortem
+      actions:
+        - get-learning-timeline
+        - suggest-runbook-update
+        - link-evidence
+
+  action:
+    - key: get-learning-timeline
+      name: Get learning timeline
+      function: timeline-fn
+      actionVerb: GET
+      description: >
+        Reads a Jira incident (as the current user), finds related incidents,
+        corrective actions, verification evidence, and linked Confluence
+        postmortems or runbooks, and returns the rule-based learning status.
+      inputs:
+        issueKey:
+          title: Issue key
+          type: string
+          required: true
+          description: The Jira issue key to inspect, e.g. INC-6
+    - key: suggest-runbook-update
+      name: Suggest runbook update
+      function: runbook-fn
+      actionVerb: GET
+      description: >
+        Reads the linked Confluence postmortem and runbook for a Jira issue
+        (as the current user) so the agent can compare them and draft a
+        proposed runbook update.
+      inputs:
+        issueKey:
+          title: Issue key
+          type: string
+          required: true
+          description: The Jira issue key whose runbook should be reviewed, e.g. INC-6
+    - key: link-evidence
+      name: Link verification evidence
+      function: link-evidence-fn
+      actionVerb: UPDATE
+      description: >
+        Validates and attaches verification evidence onto a Jira corrective-action
+        issue (as the current user). Rejected by the deterministic Rule Engine
+        unless controlId matches, result is PASS, a reviewer is provided, and the
+        URL is valid http(s).
+      inputs:
+        actionKey:
+          title: Corrective action key
+          type: string
+          required: true
+          description: Jira issue key of the corrective action, e.g. INC-3
+        title:
+          title: Evidence title
+          type: string
+          required: true
+          description: Short description of the verification test, e.g. Fault Injection #88 (PASS)
+        url:
+          title: Evidence URL
+          type: string
+          required: true
+          description: Valid http(s) URL to the test run or verification report
+        controlId:
+          title: Control ID
+          type: string
+          required: true
+          description: Control ID verified by this evidence, e.g. stripe-circuit-breaker
+        result:
+          title: Verification result
+          type: string
+          required: true
+          description: Test result (PASS or FAIL)
+        reviewer:
+          title: Reviewer
+          type: string
+          required: true
+          description: Name or role of the reviewer confirming verification
+
+  function:
+    - key: timeline-fn
+      handler: rovo-agent.getLearningTimeline
+    - key: runbook-fn
+      handler: rovo-agent.suggestRunbookUpdate
+    - key: link-evidence-fn
+      handler: rovo-agent.linkEvidence
+    - key: panel-fn
+      handler: panel-resolver.handler
+    - key: dashboard-fn
+      handler: dashboard-resolver.handler
+
+resources:
+  - key: panel-ui
+    path: src/frontend/issue-panel.jsx
+  - key: dashboard-ui
+    path: src/frontend/project-dashboard.jsx
+
+permissions:
+  scopes:
+    - read:jira-work
+    - write:jira-work
+    - read:page:confluence
+    - read:confluence-props
+
+app:
+  runtime:
+    name: nodejs24.x
+    memoryMB: 256
+    architecture: arm64
+  id: ari:cloud:ecosystem::app/b66f1d27-8f1c-4b8a-a7e1-d6ddf36d09e3
