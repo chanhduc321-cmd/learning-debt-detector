@@ -1,0 +1,757 @@
+/**
+ * atlassian-data.js
+ * -----------------------------------------------------------------------------
+ * Shared Jira & Confluence REST API layer for both the Rovo Agent and the
+ * Jira Issue Panel.
+ *
+ * Security & portability rules:
+ * - Every product call uses `api.asUser()` so viewer permissions are always
+ *   enforced (403/404 -> `insufficient_access`, never "missing evidence").
+ * - Never hardcode a site domain or project/issue key; derive `siteOrigin`
+ *   dynamically from `issue.self`.
+ * -----------------------------------------------------------------------------
+ */
+
+import api, { route } from '@forge/api';
+import {
+  evaluateLearningStatus,
+  formatDisplayDate,
+  validateEvidenceSubmission,
+} from '../rules/learning-rules.js';
+import {
+  buildFailureClassCatalog,
+  isGenericComponent,
+  slugifyClassName,
+  unwrapJiraProperty,
+} from '../rules/failure-class-catalog.js';
+
+// =============================================================================
+// 1. Formatting & low-level REST helpers
+// =============================================================================
+
+/** Extracts plain text from Jira's Atlassian Document Format (ADF) or string. */
+function extractAdfText(node) {
+  if (!node) return '';
+  if (typeof node === 'string') return node;
+  if (node.type === 'text') return node.text || '';
+  if (Array.isArray(node.content)) {
+    return node.content.map(extractAdfText).filter(Boolean).join('\n');
+  }
+  return '';
+}
+
+/** Strips XHTML tags from Confluence storage format into readable text. */
+function stripHtml(html) {
+  if (!html) return '';
+  return html
+    .replace(/<\/(p|li|h[1-6]|tr)>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+/** Extracts a Confluence numeric page ID from `/pages/123` or `?pageId=123`. */
+function extractConfluencePageId(url) {
+  if (!url) return null;
+  const pathMatch = url.match(/\/pages\/(\d+)/);
+  if (pathMatch) return pathMatch[1];
+  const queryMatch = url.match(/[?&]pageId=(\d+)/);
+  return queryMatch ? queryMatch[1] : null;
+}
+
+/**
+ * Builds a complete Confluence page URL, ensuring `/wiki` is present even
+ * when Confluence v2 `_links.webui` starts with `/spaces/...`.
+ */
+function buildConfluenceUrl(fallbackUrl, page, siteOrigin) {
+  if (fallbackUrl && /^https?:\/\//.test(fallbackUrl)) return fallbackUrl;
+  const webui = page?._links?.webui;
+  if (!webui) return fallbackUrl || null;
+  const normalized = webui.startsWith('/') ? webui : `/${webui}`;
+  const wikiPath = normalized.startsWith('/wiki/') ? normalized : `/wiki${normalized}`;
+  const base = (page?._links?.base || '').replace(/\/+$/, '');
+  if (base && !base.startsWith('https://api.atlassian.com')) {
+    return base.endsWith('/wiki')
+      ? `${base}${wikiPath.slice(5)}`
+      : `${base}${wikiPath}`;
+  }
+  return siteOrigin ? `${siteOrigin}${wikiPath}` : wikiPath;
+}
+
+/**
+ * Extracts a browser-accessible site origin, ignoring Forge API gateway hosts
+ * like `https://api.atlassian.com`.
+ */
+function extractOrigin(selfUrl) {
+  if (!selfUrl) return null;
+  try {
+    const origin = new URL(selfUrl).origin;
+    if (
+      origin === 'https://api.atlassian.com' ||
+      origin === 'https://api.media.atlassian.com'
+    ) {
+      return null;
+    }
+    return origin;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Resolves the real Jira site origin (`https://<site>.atlassian.net`) from
+ * Forge invocation context (`siteUrl`), falling back to `/rest/api/3/serverInfo`
+ * when called outside a UI context (e.g. Rovo action).
+ */
+async function resolveSiteOrigin(preferredSiteUrl, fallbackSelfUrl = null) {
+  const direct = extractOrigin(preferredSiteUrl) || extractOrigin(fallbackSelfUrl);
+  if (direct) return direct;
+
+  const infoRes = await readJsonAsUser('jira', route`/rest/api/3/serverInfo`);
+  if (infoRes.status === 'ok') {
+    return extractOrigin(infoRes.data?.baseUrl);
+  }
+  return null;
+}
+
+/**
+ * Fallback parser so judge-created corrective actions can also specify
+ * `Control: <control-id>` in their description without `ldd.seed`.
+ */
+function extractControlIdFromText(text) {
+  const match = String(text || '').match(/^\s*Control:\s*([a-zA-Z0-9_-]+)/im);
+  return match ? match[1] : null;
+}
+
+/** Performs a JSON request as the current user, mapping 403/404 to `insufficient_access`. */
+async function readJsonAsUser(product, pathRoute) {
+  const caller = api.asUser();
+  const res =
+    product === 'jira'
+      ? await caller.requestJira(pathRoute, { headers: { Accept: 'application/json' } })
+      : await caller.requestConfluence(pathRoute, { headers: { Accept: 'application/json' } });
+
+  if (res.status === 403 || res.status === 404) {
+    return { status: 'insufficient_access', httpStatus: res.status };
+  }
+  if (!res.ok) {
+    const body = await res.text();
+    throw new Error(`${product} ${res.status}: ${body.slice(0, 300)}`);
+  }
+  return { status: 'ok', data: await res.json() };
+}
+
+/** Reads a Jira issue property (`/rest/api/3/issue/{key}/properties/{prop}`). */
+async function readIssueProperty(issueKey, propKey) {
+  const res = await api
+    .asUser()
+    .requestJira(route`/rest/api/3/issue/${issueKey}/properties/${propKey}`, {
+      headers: { Accept: 'application/json' },
+    });
+  if (!res.ok) return null;
+  const json = await res.json();
+  return json.value ?? null;
+}
+
+// =============================================================================
+// 2. Jira & Confluence readers
+// =============================================================================
+
+/**
+ * Normalizes a Jira issue + `ldd.*` properties into the shared model consumed
+ * by `evaluateLearningStatus` across both the Issue Panel and Project Dashboard.
+ */
+function normalizeJiraIssue({
+  issue,
+  failureClass,
+  seedMeta,
+  evidence,
+  remoteLinks = [],
+  siteOrigin: explicitOrigin = null,
+}) {
+  const siteOrigin = explicitOrigin || extractOrigin(issue.self);
+  const f = issue.fields || {};
+  const labels = f.labels || [];
+  const kind =
+    seedMeta?.kind ||
+    (labels.includes('corrective-action') ? 'corrective-action' : 'incident');
+  const descriptionText = extractAdfText(f.description);
+
+  return {
+    status: 'ok',
+    key: issue.key,
+    siteOrigin,
+    url: siteOrigin ? `${siteOrigin}/browse/${issue.key}` : null,
+    projectKey: f.project?.key || null,
+    summary: f.summary,
+    issueStatus: f.status?.name || null,
+    statusCategory: f.status?.statusCategory?.key || null,
+    priority: f.priority?.name || null,
+    components: (f.components || []).map((c) => c.name),
+    labels,
+    kind,
+    occurredAt: seedMeta?.occurredAt || f.created || null,
+    controlId: seedMeta?.controlId || extractControlIdFromText(descriptionText),
+    failureClass: failureClass?.classId ? failureClass : null,
+    evidence: Array.isArray(evidence) ? evidence : [],
+    description: descriptionText.slice(0, 1000),
+    linkedKeys: (f.issuelinks || [])
+      .map((l) => l.outwardIssue?.key || l.inwardIssue?.key)
+      .filter(Boolean),
+    remoteLinks: remoteLinks
+      .map((r) => ({
+        title: r.object?.title || 'Remote link',
+        url: r.object?.url || null,
+        pageId: extractConfluencePageId(r.object?.url),
+      }))
+      .filter((r) => r.url),
+  };
+}
+
+/**
+ * Fetches one Jira issue plus its app properties (`ldd.failureClass`,
+ * `ldd.seed`, `ldd.evidence`) and its remote links.
+ */
+async function fetchIssueBundle(issueKey, explicitSiteOrigin = null) {
+  const fields = 'summary,status,priority,components,labels,issuelinks,description,project,created';
+  const issueRes = await readJsonAsUser(
+    'jira',
+    route`/rest/api/3/issue/${issueKey}?fields=${fields}`,
+  );
+  if (issueRes.status === 'insufficient_access') {
+    return { key: issueKey, status: 'insufficient_access' };
+  }
+
+  const issue = issueRes.data;
+  const [failureClass, seedMeta, evidence, remoteLinksRes] = await Promise.all([
+    readIssueProperty(issueKey, 'ldd.failureClass'),
+    readIssueProperty(issueKey, 'ldd.seed'),
+    readIssueProperty(issueKey, 'ldd.evidence'),
+    readJsonAsUser('jira', route`/rest/api/3/issue/${issueKey}/remotelink`),
+  ]);
+
+  const remoteLinks =
+    remoteLinksRes.status === 'ok' && Array.isArray(remoteLinksRes.data)
+      ? remoteLinksRes.data
+      : [];
+
+  return normalizeJiraIssue({
+    issue,
+    failureClass,
+    seedMeta,
+    evidence,
+    remoteLinks,
+    siteOrigin: explicitSiteOrigin,
+  });
+}
+
+/**
+ * Indexes issues and their `ldd.failureClass` / `ldd.seed` properties across a
+ * Jira project in a single JQL call so linking works even without Components.
+ */
+async function listProjectFailureIndex(projectKey, excludeKey) {
+  if (!projectKey) return [];
+  const jql = `project = "${projectKey}" ORDER BY created DESC`;
+
+  const res = await api.asUser().requestJira(route`/rest/api/3/search/jql`, {
+    method: 'POST',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      jql,
+      fields: ['summary', 'components'],
+      properties: ['ldd.failureClass', 'ldd.seed'],
+      maxResults: 50,
+    }),
+  });
+  if (!res.ok) return [];
+  const data = await res.json();
+
+  return (data.issues || [])
+    .filter((i) => i.key && i.key !== excludeKey)
+    .map((i) => {
+      const rawFc = unwrapJiraProperty(i.properties?.['ldd.failureClass']);
+      const seed = unwrapJiraProperty(i.properties?.['ldd.seed']);
+      return {
+        key: i.key,
+        summary: i.fields?.summary || '',
+        components: (i.fields?.components || []).map((c) => c.name).filter(Boolean),
+        failureClass: rawFc?.classId ? rawFc : null,
+        controlId: seed?.controlId || null,
+      };
+    });
+}
+
+/**
+ * Fetches a Confluence page and its `ldd.meta` property as the current user.
+ * Returns `{ status: 'insufficient_access' }` if the viewer lacks permission.
+ */
+async function fetchConfluencePage(pageId, fallbackTitle, fallbackUrl, siteOrigin) {
+  const pageRes = await readJsonAsUser(
+    'confluence',
+    route`/wiki/api/v2/pages/${pageId}?body-format=storage`,
+  );
+  if (pageRes.status === 'insufficient_access') {
+    return {
+      status: 'insufficient_access',
+      pageId,
+      title: fallbackTitle || `Confluence page ${pageId}`,
+      url: fallbackUrl || null,
+    };
+  }
+
+  const page = pageRes.data;
+  const propsRes = await readJsonAsUser(
+    'confluence',
+    route`/wiki/api/v2/pages/${pageId}/properties?key=ldd.meta`,
+  );
+  const meta =
+    propsRes.status === 'ok' ? propsRes.data?.results?.[0]?.value || null : null;
+
+  return {
+    status: 'ok',
+    pageId: page.id,
+    spaceId: page.spaceId,
+    title: page.title,
+    url: buildConfluenceUrl(fallbackUrl, page, siteOrigin),
+    docType:
+      meta?.docType ||
+      (page.title.toLowerCase().includes('runbook') ? 'runbook' : 'postmortem'),
+    failureClassId: meta?.failureClassId || null,
+    updatedAt: meta?.updatedAt || page.version?.createdAt || null,
+    excerpt: stripHtml(page.body?.storage?.value).slice(0, 2000),
+  };
+}
+
+/**
+ * Lists pages in a Confluence space so unlinked runbooks (like RB-01) for the
+ * same failure class are included in the learning context.
+ */
+async function findExtraPagesInSpace(spaceId, alreadyFetchedIds, targetClassId, siteOrigin) {
+  if (!spaceId) return [];
+  const listRes = await readJsonAsUser(
+    'confluence',
+    route`/wiki/api/v2/spaces/${spaceId}/pages?limit=25`,
+  );
+  if (listRes.status !== 'ok') return [];
+
+  const candidates = (listRes.data.results || []).filter(
+    (p) => !alreadyFetchedIds.has(String(p.id)),
+  );
+  const fetched = await Promise.all(
+    candidates.map((p) => fetchConfluencePage(String(p.id), p.title, null, siteOrigin)),
+  );
+
+  return fetched.filter(
+    (p) =>
+      p.status === 'insufficient_access' ||
+      !targetClassId ||
+      p.failureClassId === targetClassId,
+  );
+}
+
+// =============================================================================
+// 3. Public service API
+// =============================================================================
+
+/**
+ * Loads the complete Jira + Confluence learning context for an issue key
+ * using the current viewer's permissions.
+ */
+export async function loadLearningContext(issueKey, siteUrl = null) {
+  const normalizedKey = String(issueKey || '').trim().toUpperCase();
+  if (!normalizedKey) {
+    return { status: 'error', message: 'Missing required issueKey (for example INC-6).' };
+  }
+
+  const resolvedOrigin = await resolveSiteOrigin(siteUrl);
+  const target = await fetchIssueBundle(normalizedKey, resolvedOrigin);
+  if (target.status === 'insufficient_access') {
+    return {
+      status: 'insufficient_access',
+      issueKey: normalizedKey,
+      message: `You do not have permission to view ${normalizedKey} (or it does not exist).`,
+    };
+  }
+
+  const projectIndex = await listProjectFailureIndex(target.projectKey, target.key);
+  const targetClassId = target.failureClass?.classId || null;
+  const targetComponent = target.components[0] || null;
+  const suggestedClasses = buildFailureClassCatalog(projectIndex, targetComponent);
+
+  let confirmedRelated = [];
+  let candidateIssues = [];
+
+  if (targetClassId) {
+    const sameClassKeys = projectIndex
+      .filter((i) => i.failureClass?.classId === targetClassId)
+      .map((i) => i.key);
+    const relatedKeys = [...new Set([...target.linkedKeys, ...sameClassKeys])];
+    const fetchedRelated = await Promise.all(
+      relatedKeys.map((k) => fetchIssueBundle(k, resolvedOrigin || target.siteOrigin)),
+    );
+    confirmedRelated = fetchedRelated.filter(
+      (i) =>
+        i.status === 'insufficient_access' ||
+        i.failureClass?.classId === targetClassId ||
+        target.linkedKeys.includes(i.key),
+    );
+  } else if (!isGenericComponent(targetComponent)) {
+    candidateIssues = projectIndex.filter((i) => i.components.includes(targetComponent));
+  }
+
+  // Only follow Confluence links from the target and confirmed/linked issues.
+  // Never pull Confluence pages from unconfirmed candidate issues into the
+  // target's own status evaluation.
+  const linkPool = [target, ...confirmedRelated].filter((i) => i.status === 'ok');
+  const pageRefs = new Map();
+  for (const issue of linkPool) {
+    for (const rl of issue.remoteLinks) {
+      if (rl.pageId && !pageRefs.has(rl.pageId)) {
+        pageRefs.set(rl.pageId, rl);
+      }
+    }
+  }
+
+  const linkedPages = await Promise.all(
+    [...pageRefs.values()].map((ref) =>
+      fetchConfluencePage(ref.pageId, ref.title, ref.url, target.siteOrigin),
+    ),
+  );
+
+  const firstSpaceId = linkedPages.find((p) => p.spaceId)?.spaceId;
+  const inferredClassId =
+    targetClassId || suggestedClasses.find((c) => c.sameComponent)?.classId || null;
+  const extraPages = await findExtraPagesInSpace(
+    firstSpaceId,
+    new Set(pageRefs.keys()),
+    inferredClassId,
+    target.siteOrigin,
+  );
+
+  const pages = [...linkedPages, ...extraPages];
+
+  return {
+    status: 'ok',
+    target,
+    confirmedRelated,
+    candidateIssues,
+    pages,
+    suggestedClasses,
+  };
+}
+
+/**
+ * Persists a human-confirmed failure class on a Jira issue (`ldd.failureClass`).
+ */
+export async function confirmFailureClass(issueKey, { classId, name, confirmedBy }) {
+  const cleanName = String(name || '').trim();
+  const cleanId = String(classId || '').trim() || slugifyClassName(cleanName);
+
+  if (!cleanId || !cleanName) {
+    throw new Error('Failure class name is required.');
+  }
+
+  const payload = {
+    classId: cleanId,
+    name: cleanName,
+    confirmedBy: String(confirmedBy || 'user'),
+    confirmedAt: new Date().toISOString().slice(0, 10),
+  };
+
+  const res = await api
+    .asUser()
+    .requestJira(route`/rest/api/3/issue/${issueKey}/properties/ldd.failureClass`, {
+      method: 'PUT',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+
+  if (res.status === 403) {
+    throw new Error('You do not have permission to edit this issue (Edit Issues permission required).');
+  }
+  if (!res.ok) {
+    const body = await res.text();
+    throw new Error(`Could not save failure class (${res.status}): ${body.slice(0, 200)}`);
+  }
+  return payload;
+}
+
+/**
+ * Removes the human-confirmed failure class from a Jira issue (`ldd.failureClass`)
+ * so accidental classifications can be undone back to `Unconfirmed`.
+ */
+export async function clearFailureClass(issueKey) {
+  const res = await api
+    .asUser()
+    .requestJira(route`/rest/api/3/issue/${issueKey}/properties/ldd.failureClass`, {
+      method: 'DELETE',
+      headers: { Accept: 'application/json' },
+    });
+
+  if (res.status === 403) {
+    throw new Error('You do not have permission to edit this issue (Edit Issues permission required).');
+  }
+  if (!res.ok && res.status !== 404) {
+    const body = await res.text();
+    throw new Error(`Could not clear failure class (${res.status}): ${body.slice(0, 200)}`);
+  }
+  return { cleared: true };
+}
+
+/**
+ * Validates and attaches verification evidence onto a corrective-action issue
+ * (`ldd.evidence`). Rejected submissions are never written to Jira.
+ */
+export async function attachVerificationEvidence(actionKey, rawInput, expectedControlId) {
+  const validation = validateEvidenceSubmission(rawInput, expectedControlId);
+  if (!validation.accepted) {
+    return validation;
+  }
+
+  const existing = (await readIssueProperty(actionKey, 'ldd.evidence')) || [];
+  const nextEvidence = [...(Array.isArray(existing) ? existing : []), validation.record];
+
+  const res = await api
+    .asUser()
+    .requestJira(route`/rest/api/3/issue/${actionKey}/properties/ldd.evidence`, {
+      method: 'PUT',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify(nextEvidence),
+    });
+
+  if (res.status === 403) {
+    throw new Error(`You do not have permission to edit ${actionKey} (Edit Issues permission required).`);
+  }
+  if (!res.ok) {
+    const body = await res.text();
+    throw new Error(`Could not save evidence on ${actionKey} (${res.status}): ${body.slice(0, 200)}`);
+  }
+
+  return { accepted: true, record: validation.record };
+}
+
+const DASHBOARD_STATUS_ORDER = {
+  Challenged: 0,
+  'Not identified': 1,
+  Applied: 2,
+  Identified: 3,
+  'Insufficient access': 4,
+  Observing: 5,
+  Verified: 6,
+};
+
+/**
+ * Aggregates all Failure Classes and unconfirmed incidents across a Jira
+ * project for the `jira:projectPage` dashboard using `api.asUser()`.
+ */
+export async function loadProjectDashboard(projectKey, siteUrl = null) {
+  const cleanProjectKey = String(projectKey || '').trim().toUpperCase();
+  if (!cleanProjectKey) {
+    return { status: 'error', message: 'Missing project key.' };
+  }
+
+  const res = await api.asUser().requestJira(route`/rest/api/3/search/jql`, {
+    method: 'POST',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      jql: `project = "${cleanProjectKey}" ORDER BY created DESC`,
+      fields: [
+        'summary',
+        'status',
+        'priority',
+        'components',
+        'labels',
+        'created',
+        'issuelinks',
+        'description',
+        'project',
+      ],
+      properties: ['ldd.failureClass', 'ldd.seed', 'ldd.evidence'],
+      maxResults: 50,
+    }),
+  });
+
+  if (res.status === 403 || res.status === 404) {
+    return {
+      status: 'insufficient_access',
+      projectKey: cleanProjectKey,
+      message: `You do not have permission to view issues in project ${cleanProjectKey}.`,
+    };
+  }
+  if (!res.ok) {
+    const body = await res.text();
+    throw new Error(`Could not load project dashboard (${res.status}): ${body.slice(0, 200)}`);
+  }
+
+  const data = await res.json();
+  const siteOrigin = await resolveSiteOrigin(siteUrl, data.issues?.[0]?.self);
+
+  const normalizedIssues = (data.issues || []).map((issue) =>
+    normalizeJiraIssue({
+      issue,
+      failureClass: unwrapJiraProperty(issue.properties?.['ldd.failureClass']),
+      seedMeta: unwrapJiraProperty(issue.properties?.['ldd.seed']),
+      evidence: unwrapJiraProperty(issue.properties?.['ldd.evidence']),
+      siteOrigin,
+    }),
+  );
+
+  const confirmedIssues = normalizedIssues.filter((i) => i.failureClass?.classId);
+  const unconfirmedIncidents = normalizedIssues.filter(
+    (i) => !i.failureClass?.classId && i.kind === 'incident',
+  );
+
+  // Fetch remote links only for confirmed issues so Confluence docs can be evaluated.
+  const remoteLinkResults = await Promise.all(
+    confirmedIssues.map(async (issue) => {
+      const rlRes = await readJsonAsUser(
+        'jira',
+        route`/rest/api/3/issue/${issue.key}/remotelink`,
+      );
+      const links =
+        rlRes.status === 'ok' && Array.isArray(rlRes.data)
+          ? rlRes.data
+              .map((r) => ({
+                title: r.object?.title || 'Remote link',
+                url: r.object?.url || null,
+                pageId: extractConfluencePageId(r.object?.url),
+              }))
+              .filter((r) => r.url)
+          : [];
+      return [issue.key, links];
+    }),
+  );
+
+  const remoteLinksByKey = new Map(remoteLinkResults);
+  const pageRefs = new Map();
+  for (const issue of confirmedIssues) {
+    const links = remoteLinksByKey.get(issue.key) || [];
+    issue.remoteLinks = links;
+    for (const rl of links) {
+      if (rl.pageId && !pageRefs.has(rl.pageId)) {
+        pageRefs.set(rl.pageId, rl);
+      }
+    }
+  }
+
+  const linkedPages = await Promise.all(
+    [...pageRefs.values()].map((ref) =>
+      fetchConfluencePage(ref.pageId, ref.title, ref.url, siteOrigin),
+    ),
+  );
+  const pagesById = new Map(linkedPages.map((p) => [String(p.pageId), p]));
+
+  const firstSpaceId = linkedPages.find((p) => p.spaceId)?.spaceId;
+  const extraSpacePages = await findExtraPagesInSpace(
+    firstSpaceId,
+    new Set(pagesById.keys()),
+    null,
+    siteOrigin,
+  );
+
+  // Group confirmed issues by failureClass.classId
+  const groups = new Map();
+  for (const issue of confirmedIssues) {
+    const { classId, name } = issue.failureClass;
+    if (!groups.has(classId)) {
+      groups.set(classId, { classId, name: name || classId, issues: [] });
+    }
+    groups.get(classId).issues.push(issue);
+  }
+
+  const classes = [];
+  for (const group of groups.values()) {
+    const sortedByDateDesc = [...group.issues].sort((a, b) =>
+      String(b.occurredAt || '').localeCompare(String(a.occurredAt || '')),
+    );
+    const incidents = sortedByDateDesc.filter((i) => i.kind === 'incident');
+    const target = incidents[0] || sortedByDateDesc[0];
+    const relatedIssues = group.issues.filter((i) => i.key !== target.key);
+
+    const referencedPageIds = new Set();
+    for (const issue of group.issues) {
+      for (const rl of issue.remoteLinks || []) {
+        if (rl.pageId) referencedPageIds.add(String(rl.pageId));
+      }
+    }
+
+    const classPages = [
+      ...[...referencedPageIds].map((id) => pagesById.get(id)).filter(Boolean),
+      ...extraSpacePages.filter(
+        (p) => p.status === 'insufficient_access' || p.failureClassId === group.classId,
+      ),
+    ];
+
+    const ruleEval = evaluateLearningStatus({ target, relatedIssues, pages: classPages });
+    const targetActionIssue = group.issues.find((i) => i.key === ruleEval.targetActionKey);
+    const uniqueComponents = [
+      ...new Set(group.issues.flatMap((i) => i.components).filter(Boolean)),
+    ];
+    const latestVerifiedRaw =
+      ruleEval.challengedInfo?.latestVerifiedAt ||
+      ruleEval.acceptedEvidence
+        .map((e) => e.recordedAt || e.verifiedAt)
+        .filter(Boolean)
+        .sort()
+        .pop() ||
+      null;
+    const latestVerifiedAt = latestVerifiedRaw ? formatDisplayDate(latestVerifiedRaw) : null;
+
+    classes.push({
+      classId: group.classId,
+      name: group.name,
+      components: uniqueComponents,
+      status: ruleEval.status,
+      wording: ruleEval.wording,
+      lozengeAppearance: ruleEval.lozengeAppearance,
+      counts: ruleEval.counts,
+      topReason: ruleEval.reasons[0] || 'No open learning gaps detected.',
+      expectedControlId: ruleEval.expectedControlId,
+      targetActionKey: ruleEval.targetActionKey,
+      targetActionUrl: targetActionIssue?.url || null,
+      latestIncidentKey: target.key,
+      latestIncidentUrl: target.url,
+      latestVerifiedAt,
+      challengedInfo: ruleEval.challengedInfo,
+    });
+  }
+
+  classes.sort((a, b) => {
+    const rankA = DASHBOARD_STATUS_ORDER[a.status] ?? 99;
+    const rankB = DASHBOARD_STATUS_ORDER[b.status] ?? 99;
+    if (rankA !== rankB) return rankA - rankB;
+    return b.counts.incidents - a.counts.incidents;
+  });
+
+  const summaryKpis = {
+    totalClasses: classes.length,
+    urgentCount: classes.filter(
+      (c) => c.status === 'Challenged' || c.status === 'Not identified',
+    ).length,
+    notVerifiedCount: classes.filter(
+      (c) => c.status === 'Applied' || c.status === 'Identified',
+    ).length,
+    verifiedCount: classes.filter((c) => c.status === 'Verified').length,
+    unconfirmedCount: unconfirmedIncidents.length,
+  };
+
+  return {
+    status: 'ok',
+    projectKey: cleanProjectKey,
+    summaryKpis,
+    classes,
+    unconfirmedIncidents: unconfirmedIncidents.map((i) => ({
+      key: i.key,
+      url: i.url,
+      summary: i.summary,
+      priority: i.priority,
+      occurredAt: i.occurredAt,
+      components: i.components,
+    })),
+  };
+}
