@@ -13,6 +13,7 @@
  */
 
 import api, { route } from '@forge/api';
+import { learningKind, searchLearningIssues } from './project-search.js';
 import {
   evaluateLearningStatus,
   formatDisplayDate,
@@ -303,9 +304,7 @@ function normalizeJiraIssue({
   const siteOrigin = explicitOrigin || extractOrigin(issue.self);
   const f = issue.fields || {};
   const labels = f.labels || [];
-  const kind =
-    seedMeta?.kind ||
-    (labels.includes('corrective-action') ? 'corrective-action' : 'incident');
+  const kind = learningKind(f, seedMeta, failureClass);
   const descriptionText = extractAdfText(f.description);
 
   return {
@@ -344,7 +343,7 @@ function normalizeJiraIssue({
  * `ldd.seed`, `ldd.evidence`) and its remote links.
  */
 async function fetchIssueBundle(issueKey, explicitSiteOrigin = null) {
-  const fields = 'summary,status,priority,components,labels,issuelinks,description,project,created';
+  const fields = 'summary,status,priority,components,labels,issuetype,issuelinks,description,project,created';
   let issueRes;
   try {
     issueRes = await readJsonAsUser(
@@ -413,28 +412,9 @@ async function fetchIssueBundle(issueKey, explicitSiteOrigin = null) {
   return normalized;
 }
 
-/**
- * Indexes issues and their `ldd.failureClass` / `ldd.seed` properties across a
- * Jira project in a single JQL call so linking works even without Components.
- */
-async function listProjectFailureIndex(projectKey, excludeKey) {
-  if (!projectKey) return [];
-  const jql = `project = "${projectKey}" ORDER BY created DESC`;
-
-  const res = await api.asUser().requestJira(route`/rest/api/3/search/jql`, {
-    method: 'POST',
-    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      jql,
-      fields: ['summary', 'components'],
-      properties: ['ldd.failureClass', 'ldd.seed'],
-      maxResults: 50,
-    }),
-  });
-  if (!res.ok) return [];
-  const data = await res.json();
-
-  return (data.issues || [])
+/** Build the same project catalog for the issue panel and Rovo. */
+function buildProjectFailureIndex(issues, excludeKey) {
+  return issues
     .filter((i) => i.key && i.key !== excludeKey)
     .map((i) => {
       const rawFc = unwrapJiraProperty(i.properties?.['ldd.failureClass']);
@@ -560,7 +540,11 @@ export async function loadLearningContext(issueKey, siteUrl = null) {
     };
   }
 
-  const projectIndex = await listProjectFailureIndex(target.projectKey, target.key);
+  const search = target.projectKey
+    ? await searchLearningIssues(target.projectKey)
+    : { status: 'ok', issues: [] };
+  if (search.status !== 'ok') return search;
+  const projectIndex = buildProjectFailureIndex(search.issues, target.key);
   const targetClassId = target.failureClass?.classId || null;
   const targetComponent = target.components[0] || null;
   const suggestedClasses = buildFailureClassCatalog(projectIndex, targetComponent);
@@ -784,40 +768,12 @@ export async function loadProjectDashboard(projectKey, siteUrl = null) {
     return { status: 'error', message: 'Missing project key.' };
   }
 
-  const res = await api.asUser().requestJira(route`/rest/api/3/search/jql`, {
-    method: 'POST',
-    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      jql: `project = "${cleanProjectKey}" ORDER BY created DESC`,
-      fields: [
-        'summary',
-        'status',
-        'priority',
-        'components',
-        'labels',
-        'created',
-        'issuelinks',
-        'description',
-        'project',
-      ],
-      properties: ['ldd.failureClass', 'ldd.seed', 'ldd.evidence'],
-      maxResults: 50,
-    }),
-  });
-
-  if (res.status === 403 || res.status === 404) {
-    return {
-      status: 'insufficient_access',
-      projectKey: cleanProjectKey,
-      message: `You do not have permission to view issues in project ${cleanProjectKey}.`,
-    };
-  }
-  if (!res.ok) {
-    const body = await res.text();
-    throw new Error(`Could not load project dashboard (${res.status}): ${body.slice(0, 200)}`);
-  }
-
-  const data = await res.json();
+  const data = await searchLearningIssues(
+    cleanProjectKey,
+    ['status', 'priority', 'created', 'issuelinks', 'description', 'project'],
+    ['ldd.evidence'],
+  );
+  if (data.status !== 'ok') return data;
   const siteOrigin = await resolveSiteOrigin(siteUrl, data.issues?.[0]?.self);
 
   const normalizedIssues = (data.issues || []).map((issue) =>

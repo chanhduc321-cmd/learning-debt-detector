@@ -246,12 +246,14 @@ export function evaluateLearningStatus({ target, relatedIssues = [], pages = [] 
     lozengeAppearance = 'default';
   } else if (
     target?.status === 'ok' &&
-    target.kind === 'incident' &&
+    (target.kind === 'incident' || target.kind === 'unrelated') &&
     !target.failureClass &&
     relatedIssues.length === 0
   ) {
     status = 'Unconfirmed';
-    wording = 'Unconfirmed · Awaiting classification';
+    wording = target.kind === 'unrelated'
+      ? 'Outside the incident queue · Confirm a class to track this issue'
+      : 'Unconfirmed · Awaiting classification';
     lozengeAppearance = 'default';
   } else if (acceptedEvidence.length > 0 && postVerificationRecurrences.length > 0) {
     status = 'Challenged';
