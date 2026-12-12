@@ -90,7 +90,8 @@ export async function getLearningTimeline(payload) {
     confirmationState: target.failureClass ? 'confirmed' : 'unconfirmed_awaiting_human',
     suggestedClasses,
     ruleEvaluation,
-    relatedIssues: confirmedRelated,
+    // Use permission-checked Confluence records below for all page citations.
+    relatedIssues: confirmedRelated.map(({ remoteLinks, ...issue }) => issue),
     candidateIssues,
     confluencePages: pages,
   };

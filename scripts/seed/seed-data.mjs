@@ -464,6 +464,7 @@ export const DEMO_EVIDENCE = [
     url: 'https://ci.example.com/runs/412',
     controlId: 'payment-request-validation',
     result: 'PASS',
+    reviewer: 'Engineering Lead',
     expected: 'Rejected: evidence targets a different control (payment-request-validation), not stripe-circuit-breaker.',
   },
   {

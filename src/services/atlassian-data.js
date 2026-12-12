@@ -150,16 +150,44 @@ async function readJsonAsUser(product, pathRoute) {
   return { status: 'ok', data: await res.json() };
 }
 
+/**
+ * Reads a Jira issue property (`/rest/api/3/issue/{key}/properties/{prop}`),
+ * distinguishing missing (`not_found`), denied (`insufficient_access`), and
+ * transient/server errors (`read_error`).
+ */
+async function readIssuePropertyResult(issueKey, propKey) {
+  let res;
+  try {
+    res = await api
+      .asUser()
+      .requestJira(route`/rest/api/3/issue/${issueKey}/properties/${propKey}`, {
+        headers: { Accept: 'application/json' },
+      });
+  } catch (err) {
+    return {
+      status: 'read_error',
+      httpStatus: 0,
+      message: err?.message || 'Network error',
+      value: null,
+    };
+  }
+  if (res.status === 404) {
+    return { status: 'not_found', value: null };
+  }
+  if (res.status === 403) {
+    return { status: 'insufficient_access', httpStatus: 403, value: null };
+  }
+  if (!res.ok) {
+    return { status: 'read_error', httpStatus: res.status, value: null };
+  }
+  const json = await res.json();
+  return { status: 'ok', value: json.value ?? null };
+}
+
 /** Reads a Jira issue property (`/rest/api/3/issue/{key}/properties/{prop}`). */
 async function readIssueProperty(issueKey, propKey) {
-  const res = await api
-    .asUser()
-    .requestJira(route`/rest/api/3/issue/${issueKey}/properties/${propKey}`, {
-      headers: { Accept: 'application/json' },
-    });
-  if (!res.ok) return null;
-  const json = await res.json();
-  return json.value ?? null;
+  const res = await readIssuePropertyResult(issueKey, propKey);
+  return res.status === 'ok' ? res.value : null;
 }
 
 // =============================================================================
@@ -317,35 +345,72 @@ function normalizeJiraIssue({
  */
 async function fetchIssueBundle(issueKey, explicitSiteOrigin = null) {
   const fields = 'summary,status,priority,components,labels,issuelinks,description,project,created';
-  const issueRes = await readJsonAsUser(
-    'jira',
-    route`/rest/api/3/issue/${issueKey}?fields=${fields}`,
-  );
+  let issueRes;
+  try {
+    issueRes = await readJsonAsUser(
+      'jira',
+      route`/rest/api/3/issue/${issueKey}?fields=${fields}`,
+    );
+  } catch (err) {
+    return {
+      key: issueKey,
+      status: 'read_error',
+      error: err?.message || `Could not load ${issueKey}`,
+    };
+  }
   if (issueRes.status === 'insufficient_access') {
     return { key: issueKey, status: 'insufficient_access' };
   }
 
   const issue = issueRes.data;
-  const [failureClass, seedMeta, evidence, remoteLinksRes] = await Promise.all([
-    readIssueProperty(issueKey, 'ldd.failureClass'),
-    readIssueProperty(issueKey, 'ldd.seed'),
-    readIssueProperty(issueKey, 'ldd.evidence'),
-    readJsonAsUser('jira', route`/rest/api/3/issue/${issueKey}/remotelink`),
+  const [failureClassRes, seedMetaRes, evidenceRes, remoteLinksRes] = await Promise.all([
+    readIssuePropertyResult(issueKey, 'ldd.failureClass'),
+    readIssuePropertyResult(issueKey, 'ldd.seed'),
+    readIssuePropertyResult(issueKey, 'ldd.evidence'),
+    readJsonAsUser('jira', route`/rest/api/3/issue/${issueKey}/remotelink`).catch((err) => ({
+      status: 'read_error',
+      error: err?.message || 'Could not load remote links',
+    })),
   ]);
+
+  const propertyReadErrors = [];
+  const propertyAccessDenied = [];
+  for (const [propKey, propRes] of [
+    ['ldd.failureClass', failureClassRes],
+    ['ldd.seed', seedMetaRes],
+    ['ldd.evidence', evidenceRes],
+  ]) {
+    if (propRes.status === 'read_error') {
+      propertyReadErrors.push({ propKey, httpStatus: propRes.httpStatus });
+    } else if (propRes.status === 'insufficient_access') {
+      propertyAccessDenied.push({ propKey, httpStatus: propRes.httpStatus });
+    }
+  }
+  if (remoteLinksRes.status === 'read_error') {
+    propertyReadErrors.push({ propKey: 'remotelink', httpStatus: 0 });
+  }
 
   const remoteLinks =
     remoteLinksRes.status === 'ok' && Array.isArray(remoteLinksRes.data)
       ? remoteLinksRes.data
       : [];
 
-  return normalizeJiraIssue({
+  const normalized = normalizeJiraIssue({
     issue,
-    failureClass,
-    seedMeta,
-    evidence,
+    failureClass: failureClassRes.status === 'ok' ? failureClassRes.value : null,
+    seedMeta: seedMetaRes.status === 'ok' ? seedMetaRes.value : null,
+    evidence: evidenceRes.status === 'ok' ? evidenceRes.value : null,
     remoteLinks,
     siteOrigin: explicitSiteOrigin,
   });
+
+  if (propertyReadErrors.length > 0) {
+    normalized.propertyReadErrors = propertyReadErrors;
+  }
+  if (propertyAccessDenied.length > 0) {
+    normalized.propertyAccessDenied = propertyAccessDenied;
+  }
+  return normalized;
 }
 
 /**
@@ -389,16 +454,27 @@ async function listProjectFailureIndex(projectKey, excludeKey) {
  * Returns `{ status: 'insufficient_access' }` if the viewer lacks permission.
  */
 async function fetchConfluencePage(pageId, fallbackTitle, fallbackUrl, siteOrigin) {
-  const pageRes = await readJsonAsUser(
-    'confluence',
-    route`/wiki/api/v2/pages/${pageId}?body-format=storage`,
-  );
+  let pageRes;
+  try {
+    pageRes = await readJsonAsUser(
+      'confluence',
+      route`/wiki/api/v2/pages/${pageId}?body-format=storage`,
+    );
+  } catch (err) {
+    return {
+      status: 'read_error',
+      pageId,
+      title: 'Unavailable Confluence page',
+      url: null,
+      error: err?.message || 'Could not load Confluence page',
+    };
+  }
   if (pageRes.status === 'insufficient_access') {
     return {
       status: 'insufficient_access',
       pageId,
-      title: fallbackTitle || `Confluence page ${pageId}`,
-      url: fallbackUrl || null,
+      title: 'Restricted Confluence page',
+      url: null,
     };
   }
 
@@ -475,6 +551,14 @@ export async function loadLearningContext(issueKey, siteUrl = null) {
       message: `You do not have permission to view ${normalizedKey} (or it does not exist).`,
     };
   }
+  if (target.status === 'read_error') {
+    return {
+      status: 'read_error',
+      issueKey: normalizedKey,
+      message:
+        target.error || `Could not load ${normalizedKey} due to a temporary error. Please try again.`,
+    };
+  }
 
   const projectIndex = await listProjectFailureIndex(target.projectKey, target.key);
   const targetClassId = target.failureClass?.classId || null;
@@ -495,8 +579,11 @@ export async function loadLearningContext(issueKey, siteUrl = null) {
     confirmedRelated = fetchedRelated.filter(
       (i) =>
         i.status === 'insufficient_access' ||
+        i.status === 'read_error' ||
         i.failureClass?.classId === targetClassId ||
-        target.linkedKeys.includes(i.key),
+        // Legacy links inside this project can predate class tagging. An
+        // external project link alone must never import its test evidence.
+        (i.projectKey === target.projectKey && !i.failureClass && target.linkedKeys.includes(i.key)),
     );
   } else if (!isGenericComponent(targetComponent)) {
     candidateIssues = projectIndex.filter((i) => i.components.includes(targetComponent));
@@ -611,8 +698,20 @@ export async function attachVerificationEvidence(actionKey, rawInput, expectedCo
     return validation;
   }
 
-  const existing = (await readIssueProperty(actionKey, 'ldd.evidence')) || [];
-  const nextEvidence = [...(Array.isArray(existing) ? existing : []), validation.record];
+  const existingRes = await readIssuePropertyResult(actionKey, 'ldd.evidence');
+  if (existingRes.status === 'insufficient_access') {
+    throw new Error(
+      `You do not have permission to read existing evidence on ${actionKey}. Save aborted.`,
+    );
+  }
+  if (existingRes.status === 'read_error') {
+    throw new Error(
+      `Could not read existing evidence on ${actionKey} (HTTP ${existingRes.httpStatus}). Save aborted to protect existing records.`,
+    );
+  }
+  const existing =
+    existingRes.status === 'ok' && Array.isArray(existingRes.value) ? existingRes.value : [];
+  const nextEvidence = [...existing, validation.record];
 
   const res = await api
     .asUser()

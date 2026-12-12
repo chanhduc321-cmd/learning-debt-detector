@@ -194,15 +194,27 @@ export function evaluateLearningStatus({ target, relatedIssues = [], pages = [] 
 
   const accessiblePages = (pages || []).filter((p) => p.status === 'ok');
   const blockedPages = (pages || []).filter((p) => p.status === 'insufficient_access');
+  const erroredPages = (pages || []).filter((p) => p.status === 'read_error');
+  const blockedIssues = [
+    ...(relatedIssues || []).filter((i) => i?.status === 'insufficient_access'),
+    ...allIssues.filter((i) => i.propertyAccessDenied?.length > 0),
+  ];
+  const erroredIssues = [target, ...(relatedIssues || [])].filter(
+    (i) => i?.status === 'read_error' || i?.propertyReadErrors?.length > 0,
+  );
   const postmortems = accessiblePages.filter((p) => p.docType === 'postmortem');
   const runbooks = accessiblePages.filter((p) => p.docType === 'runbook');
 
-  // Core state machine: never let restricted access look like missing evidence.
+  // Core state machine: never let restricted access or read errors look like missing evidence.
   let status;
   let wording;
   let lozengeAppearance;
 
-  if (blockedPages.length > 0 && postmortems.length === 0) {
+  if (erroredIssues.length > 0 || erroredPages.length > 0) {
+    status = 'Incomplete data';
+    wording = 'Incomplete data · Some records could not be loaded (temporary error)';
+    lozengeAppearance = 'default';
+  } else if ((blockedPages.length > 0 && postmortems.length === 0) || blockedIssues.length > 0) {
     status = 'Insufficient access';
     wording = 'Insufficient access · Some linked records cannot be read with your permissions';
     lozengeAppearance = 'default';
@@ -311,6 +323,33 @@ export function evaluateLearningStatus({ target, relatedIssues = [], pages = [] 
     }
   }
 
+  if (erroredIssues.length > 0) {
+    const affected = erroredIssues
+      .map((i) => {
+        if (i.propertyReadErrors?.length) {
+          const props = i.propertyReadErrors.map((e) => `${e.propKey} (HTTP ${e.httpStatus})`).join(', ');
+          return `${i.key}: ${props}`;
+        }
+        return i.key || 'issue';
+      })
+      .join('; ');
+    reasons.push(
+      `Temporary read error while loading Jira data (${affected}) — retry later; missing evidence is not assumed`,
+    );
+  }
+
+  if (erroredPages.length > 0) {
+    reasons.push(
+      `${erroredPages.length} linked Confluence page(s) could not be loaded due to a temporary error — retry later`,
+    );
+  }
+
+  if (blockedIssues.length > 0) {
+    reasons.push(
+      `${blockedIssues.length} linked Jira issue(s) could not be read under your permissions`,
+    );
+  }
+
   if (blockedPages.length > 0) {
     reasons.push(
       `${blockedPages.length} linked Confluence page(s) could not be read under your permissions`,
@@ -361,7 +400,8 @@ export function evaluateLearningStatus({ target, relatedIssues = [], pages = [] 
       acceptedEvidence: acceptedEvidence.length,
       postmortems: postmortems.length,
       runbooks: runbooks.length,
-      insufficientAccess: blockedPages.length,
+      insufficientAccess: blockedPages.length + blockedIssues.length,
+      readErrors: erroredIssues.length + erroredPages.length,
     },
   };
 }
@@ -375,7 +415,36 @@ export function buildTimelineEvents({ target, relatedIssues = [], pages = [] }) 
   const events = [];
 
   for (const item of [target, ...relatedIssues]) {
-    if (!item || item.status !== 'ok' || seenKeys.has(item.key)) continue;
+    if (!item || seenKeys.has(item.key)) continue;
+    if (item.status === 'insufficient_access') {
+      seenKeys.add(item.key);
+      events.push({
+        date: '',
+        timestamp: '',
+        kind: 'insufficient_access',
+        keyOrId: item.key,
+        title: 'Restricted Jira issue',
+        url: null,
+        statusLabel: 'Insufficient access',
+        note: 'Cannot read under your permissions',
+      });
+      continue;
+    }
+    if (item.status === 'read_error') {
+      seenKeys.add(item.key);
+      events.push({
+        date: '',
+        timestamp: '',
+        kind: 'insufficient_access',
+        keyOrId: item.key,
+        title: 'Unavailable Jira issue',
+        url: null,
+        statusLabel: 'Read error',
+        note: 'Temporary error while loading issue',
+      });
+      continue;
+    }
+    if (item.status !== 'ok') continue;
     seenKeys.add(item.key);
 
     events.push({
@@ -420,10 +489,23 @@ export function buildTimelineEvents({ target, relatedIssues = [], pages = [] }) 
         timestamp: '',
         kind: 'insufficient_access',
         keyOrId: `Page ${page.pageId}`,
-        title: page.title || 'Restricted Confluence page',
-        url: page.url || null,
+        title: 'Restricted Confluence page',
+        url: null,
         statusLabel: 'Insufficient access',
         note: 'Cannot read under your permissions',
+      });
+      continue;
+    }
+    if (page.status === 'read_error') {
+      events.push({
+        date: '',
+        timestamp: '',
+        kind: 'insufficient_access',
+        keyOrId: `Page ${page.pageId}`,
+        title: 'Unavailable Confluence page',
+        url: null,
+        statusLabel: 'Read error',
+        note: 'Temporary error while loading page',
       });
       continue;
     }
