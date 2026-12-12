@@ -97,20 +97,11 @@ resolver.define('clearClass', async (req) => {
 
 resolver.define('submitEvidence', async (req) => {
   const issueKey = req.context?.extension?.issue?.key;
-  const { actionKey, title, url, controlId, result, reviewer, expectedControlId } =
-    req.payload || {};
-
-  const targetAction = actionKey || issueKey;
-  console.log(
-    `[panel:submitEvidence] issueKey=${issueKey} actionKey=${targetAction} ` +
-      `controlId=${controlId} expected=${expectedControlId} result=${result}`,
-  );
-
-  const outcome = await attachVerificationEvidence(
-    targetAction,
-    { title, url, controlId, result, reviewer },
-    expectedControlId || null,
-  );
+  const input = req.payload || {};
+  const outcome = await attachVerificationEvidence(input.actionKey, input, {
+    issueKey,
+    classId: input.classId,
+  });
 
   if (!outcome.accepted) {
     return {

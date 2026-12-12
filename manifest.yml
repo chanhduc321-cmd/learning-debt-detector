@@ -35,7 +35,10 @@ modules:
           runbook update.
         - `link-evidence`: call this when the user explicitly asks to attach or
           link verification evidence to a corrective-action issue (after
-          confirming actionKey, title, url, controlId, result, and reviewer).
+          confirming issueKey, classId, actionKey, title, url, executedAt, controlId,
+          result, and reviewer). Read the timeline for the source issue first.
+          Use its confirmed failureClass.classId. Ask for the real test execution
+          time, never substitute the current time or invent a timestamp.
         - `review-ticket-discussion`: call this for ticket discussion reviews.
           Use the requested SA or PM perspective. If unspecified, ask which
           perspective the user wants.
@@ -139,6 +142,21 @@ modules:
         unless controlId matches, result is PASS, a reviewer is provided, and the
         URL is valid http(s).
       inputs:
+        issueKey:
+          title: Source issue key
+          type: string
+          required: true
+          description: Original Jira issue being reviewed, or the action itself when viewed directly.
+        classId:
+          title: Confirmed failure class ID
+          type: string
+          required: true
+          description: Exact failureClass.classId from the source issue timeline.
+        executedAt:
+          title: Test execution time
+          type: string
+          required: true
+          description: Actual test timestamp in ISO 8601 with time zone, taken from the run.
         actionKey:
           title: Corrective action key
           type: string
@@ -211,6 +229,7 @@ resources:
 permissions:
   scopes:
     - read:jira-work
+    - read:jira-user
     - write:jira-work
     - read:page:confluence
     - read:confluence-props

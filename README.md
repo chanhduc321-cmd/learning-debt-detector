@@ -28,6 +28,27 @@ Built for **Codegeist 2026**.
 
 ---
 
+## Verification rules
+
+Each distinct control on a Done corrective action needs its own passing run.
+The panel shows verified controls over required controls. Actions without a
+control remain unresolved. A later incident challenges each affected control
+until a new run covers it. An identical timestamp is insufficient for a retest.
+
+In Jira, label a corrective action `corrective-action`, include a line such as
+`Control: stripe-circuit-breaker` in the description, confirm the same failure
+class on the source and action, and complete the action. Use a unique URL per
+run and provide its actual ISO 8601 execution time with a zone, for example
+`2026-12-11T13:45:00+07:00`. Existing records without execution times retain
+their original verification or recording dates. Times and PASS results are
+reviewer-supplied. The app does not query the CI provider.
+
+Both the panel and Rovo re-read Jira before saving. Rovo requires the source
+issue key and its confirmed class ID. The additional `read:jira-user` scope
+allows Jira's current-user endpoint to supply the confirming account ID.
+The account and confirmation time are stored alongside the reviewer label.
+Existing installations require a scope upgrade.
+
 ## Project Structure
 
 ```text

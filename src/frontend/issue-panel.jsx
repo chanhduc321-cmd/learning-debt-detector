@@ -123,6 +123,7 @@ const App = () => {
   // Evidence form state
   const [showEvidenceForm, setShowEvidenceForm] = useState(false);
   const [evTitle, setEvTitle] = useState('');
+  const [evExecutedAt, setEvExecutedAt] = useState('');
   const [evUrl, setEvUrl] = useState('');
   const [evControlId, setEvControlId] = useState('');
   const [evResult, setEvResult] = useState(RESULT_OPTIONS[0]);
@@ -191,7 +192,8 @@ const App = () => {
         typeof evResult === 'string' ? evResult : evResult?.value || 'PASS';
       const res = await invoke('submitEvidence', {
         actionKey: panelData.ruleEvaluation.targetActionKey,
-        expectedControlId: panelData.ruleEvaluation.expectedControlId,
+        classId: panelData.issue.failureClass?.classId,
+        executedAt: evExecutedAt,
         title: evTitle,
         url: evUrl,
         controlId: evControlId,
@@ -209,12 +211,13 @@ const App = () => {
         setPanelData(res.data);
         setEvidenceFeedback({
           appearance: 'success',
-          title: 'Control verified',
+          title: 'Evidence saved',
           message: `Linked passing evidence "${res.record.title}" to ${panelData.ruleEvaluation.targetActionKey}.`,
         });
         setShowEvidenceForm(false);
         setEvTitle('');
         setEvUrl('');
+        setEvExecutedAt('');
         setEvControlId('');
       }
     } catch (err) {
@@ -353,7 +356,7 @@ const App = () => {
               )}
             </Inline>
 
-            {targetActionKey && (
+            {targetActionKey && expectedControlId && issue.failureClass && (
               <Button
                 appearance={status === 'Verified' ? 'subtle' : 'primary'}
                 onClick={() => {
@@ -400,7 +403,7 @@ const App = () => {
           <Inline space="space.100" shouldWrap>
             <KpiTile label="Incidents" value={counts?.incidents ?? 0} />
             <KpiTile label="Done actions" value={counts?.doneActions ?? 0} />
-            <KpiTile label="Verified evidence" value={counts?.acceptedEvidence ?? 0} />
+            <KpiTile label="Verified controls" value={counts.verifiedControls + '/' + counts.requiredControls} />
             <KpiTile
               label="Confluence docs"
               value={(counts?.postmortems ?? 0) + (counts?.runbooks ?? 0)}
@@ -599,6 +602,16 @@ const App = () => {
                     </Stack>
 
                     <Stack space="space.050">
+                      <Label labelFor="ev-time">Test execution time (ISO 8601 with time zone)</Label>
+                      <Textfield
+                        id="ev-time"
+                        placeholder="2026-12-11T13:45:00+07:00"
+                        value={evExecutedAt}
+                        onChange={(e) => setEvExecutedAt(e.target.value)}
+                      />
+                    </Stack>
+
+                    <Stack space="space.050">
                       <Label labelFor="ev-control">Control ID</Label>
                       <Textfield
                         id="ev-control"
@@ -674,7 +687,7 @@ const App = () => {
                         </Link>
                         <Code>{ev.controlId}</Code>
                         <Text>
-                          Reviewer: {ev.reviewer} · {ev.recordedAt}
+                          Reviewer: {ev.reviewer} · Run: {ev.executedAt ?? ev.verifiedAt ?? ev.recordedAt} · Recorded: {ev.recordedAt}
                         </Text>
                       </Inline>
                     ))}

@@ -605,14 +605,58 @@ export async function clearFailureClass(issueKey) {
  * Validates and attaches verification evidence onto a corrective-action issue
  * (`ldd.evidence`). Rejected submissions are never written to Jira.
  */
-export async function attachVerificationEvidence(actionKey, rawInput, expectedControlId) {
-  const validation = validateEvidenceSubmission(rawInput, expectedControlId);
-  if (!validation.accepted) {
-    return validation;
+export async function attachVerificationEvidence(actionKey, rawInput, { issueKey, classId } = {}) {
+  const reject = reason => ({ accepted: false, reason });
+  if (!issueKey || !actionKey || typeof classId !== 'string' || !classId.trim()) return reject('Select a confirmed failure class and action.');
+
+  // Fetch the fields and properties together. A failed Jira read must never
+  // be interpreted as an empty evidence list on this write path.
+  async function readForVerification(key) {
+    const response = await readJsonAsUser('jira',
+      route`/rest/api/3/issue/${key}?fields=labels,status,description,project,issuelinks&properties=ldd.failureClass,ldd.seed,ldd.evidence`);
+    if (response.status !== 'ok') return null;
+    const issue = response.data;
+    const props = issue.properties;
+    if (issue.key !== key || !props) return null;
+    const evidence = unwrapJiraProperty(props['ldd.evidence']);
+    if (props['ldd.evidence'] != null && !Array.isArray(evidence)) return null;
+    return normalizeJiraIssue({
+      issue, evidence,
+      failureClass: unwrapJiraProperty(props['ldd.failureClass']),
+      seedMeta: unwrapJiraProperty(props['ldd.seed']),
+    });
   }
 
-  const existing = (await readIssueProperty(actionKey, 'ldd.evidence')) || [];
-  const nextEvidence = [...(Array.isArray(existing) ? existing : []), validation.record];
+  const action = await readForVerification(actionKey);
+  if (!action || action.kind !== 'corrective-action' || action.statusCategory !== 'done') {
+    return reject('Select an accessible Done corrective action.');
+  }
+  const source = issueKey === actionKey ? action : await readForVerification(issueKey);
+  if (source?.failureClass?.classId !== classId || action.failureClass?.classId !== classId ||
+      (source.projectKey !== action.projectKey && !source.linkedKeys.includes(actionKey))) {
+    return reject('The issue and action must belong to the selected confirmed failure class.');
+  }
+  if (typeof action.controlId !== 'string' || !action.controlId.trim()) {
+    return reject('This action has no configured control.');
+  }
+  const validation = validateEvidenceSubmission(rawInput, action.controlId);
+  if (!validation.accepted) return validation;
+
+  // Require a stable, run-specific URL. A duplicate cannot acquire a later
+  // execution time by being submitted again through a different surface.
+  const runUrl = value => String(value).split('#')[0].replace(/\/$/, '');
+  if (action.evidence.some(ev => runUrl(ev.url) === runUrl(validation.record.url))) {
+    return reject('This run is already linked. Submit a new test run.');
+  }
+  const user = await readJsonAsUser('jira', route`/rest/api/3/myself`);
+  if (!user.data?.accountId) return reject('Unable to identify the confirming Jira user.');
+  const record = {
+    ...validation.record,
+    confirmedBy: user.data.accountId,
+    confirmedAt: new Date().toISOString(),
+    classId,
+  };
+  const nextEvidence = [...action.evidence, record];
 
   const res = await api
     .asUser()
@@ -630,7 +674,7 @@ export async function attachVerificationEvidence(actionKey, rawInput, expectedCo
     throw new Error(`Could not save evidence on ${actionKey} (${res.status}): ${body.slice(0, 200)}`);
   }
 
-  return { accepted: true, record: validation.record };
+  return { accepted: true, record };
 }
 
 const DASHBOARD_STATUS_ORDER = {
@@ -793,7 +837,7 @@ export async function loadProjectDashboard(projectKey, siteUrl = null) {
     const latestVerifiedRaw =
       ruleEval.challengedInfo?.latestVerifiedAt ||
       ruleEval.acceptedEvidence
-        .map((e) => e.recordedAt || e.verifiedAt)
+        .map((e) => e.executedAt ?? e.verifiedAt ?? e.recordedAt)
         .filter(Boolean)
         .sort()
         .pop() ||
