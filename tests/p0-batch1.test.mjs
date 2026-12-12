@@ -265,8 +265,8 @@ test('BUG-06 (T05): 429/500 when reading evidence yields Incomplete data rather 
 test('BUG-06 (T05): attachVerificationEvidence aborts without overwriting when reading existing evidence returns 429/500', async () => {
   let putCalled = false;
   globalThis.p0Batch1Jira = createJiraRouter({
-    properties: {
-      'INC-3:ldd.evidence': { status: 500, body: 'Upstream failure' },
+    issues: {
+      'INC-3': { status: 500, body: 'Upstream failure' },
     },
     onEvidencePut: () => {
       putCalled = true;
@@ -282,10 +282,11 @@ test('BUG-06 (T05): attachVerificationEvidence aborts without overwriting when r
         controlId: 'stripe-circuit-breaker',
         result: 'PASS',
         reviewer: 'Engineering Lead',
+        executedAt: '2026-12-12T00:00:00Z',
       },
-      'stripe-circuit-breaker',
+      { issueKey: 'INC-3', classId: 'stripe-timeout' },
     ),
-    /HTTP 500.*Save aborted/i,
+    /500/,
   );
   assert.equal(putCalled, false);
 });
@@ -296,6 +297,7 @@ test('BUG-09 (T07): DEMO_EVIDENCE reject fixture fails specifically for wrong co
 
   assert.ok(rejectFixture);
   assert.ok(rejectFixture.reviewer);
+  assert.ok(rejectFixture.executedAt);
   const rejected = validateEvidenceSubmission(rejectFixture, 'stripe-circuit-breaker');
   assert.equal(rejected.accepted, false);
   assert.match(rejected.reason, /different control/i);

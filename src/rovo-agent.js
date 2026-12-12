@@ -188,33 +188,10 @@ export async function linkEvidence(payload) {
     };
   }
 
-  const ctx = await loadLearningContext(actionKey);
-  if (ctx.status !== 'ok') {
-    return {
-      accepted: false,
-      status: ctx.status,
-      reason: ctx.message || `Cannot access ${actionKey} under your permissions.`,
-    };
-  }
-
-  const currentEval = evaluateLearningStatus({
-    target: ctx.target,
-    relatedIssues: ctx.confirmedRelated,
-    pages: ctx.pages,
+  const outcome = await attachVerificationEvidence(actionKey, payload, {
+    issueKey: String(payload.issueKey || '').trim().toUpperCase(),
+    classId: payload.classId,
   });
-  const expectedControlId = ctx.target.controlId || currentEval.expectedControlId || null;
-
-  const outcome = await attachVerificationEvidence(
-    actionKey,
-    {
-      title: payload?.title,
-      url: payload?.url,
-      controlId: payload?.controlId,
-      result: payload?.result,
-      reviewer: payload?.reviewer,
-    },
-    expectedControlId,
-  );
 
   if (!outcome.accepted) {
     console.log(
@@ -223,12 +200,11 @@ export async function linkEvidence(payload) {
     return {
       accepted: false,
       actionKey,
-      expectedControlId,
       reason: outcome.reason,
     };
   }
 
-  const afterCtx = await loadLearningContext(actionKey);
+  const afterCtx = await loadLearningContext(String(payload.issueKey).trim().toUpperCase());
   const afterEval =
     afterCtx.status === 'ok'
       ? evaluateLearningStatus({
@@ -236,7 +212,7 @@ export async function linkEvidence(payload) {
           relatedIssues: afterCtx.confirmedRelated,
           pages: afterCtx.pages,
         })
-      : currentEval;
+      : { status: afterCtx.status, wording: 'Evidence saved. Refresh to check status.', reasons: [] };
 
   console.log(
     `[linkEvidence] accepted actionKey=${actionKey} newStatus="${afterEval.status}" elapsedMs=${Date.now() - startedAt}`,

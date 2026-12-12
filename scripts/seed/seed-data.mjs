@@ -460,6 +460,7 @@ export const PAGES = [
 export const DEMO_EVIDENCE = [
   {
     scene: 'reject',
+    executedAt: new Date().toISOString(),
     title: 'CI Run #412 — Payment Service unit tests (PASS)',
     url: 'https://ci.example.com/runs/412',
     controlId: 'payment-request-validation',
@@ -469,6 +470,7 @@ export const DEMO_EVIDENCE = [
   },
   {
     scene: 'accept',
+    executedAt: new Date().toISOString(),
     title: 'Fault Injection #88 — Stripe 10s latency: circuit breaker opens, no retry exhaustion (PASS)',
     url: 'https://ci.example.com/fault-injection/88',
     controlId: 'stripe-circuit-breaker',
