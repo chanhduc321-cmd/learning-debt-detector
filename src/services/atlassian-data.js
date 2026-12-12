@@ -13,6 +13,7 @@
  */
 
 import api, { route } from '@forge/api';
+import { withEvidenceLock } from './evidence-lock.js';
 import { learningKind, searchLearningIssues } from './project-search.js';
 import {
   evaluateLearningStatus,
@@ -342,13 +343,13 @@ function normalizeJiraIssue({
  * Fetches one Jira issue plus its app properties (`ldd.failureClass`,
  * `ldd.seed`, `ldd.evidence`) and its remote links.
  */
-async function fetchIssueBundle(issueKey, explicitSiteOrigin = null) {
+async function fetchIssueBundle(issueKey, explicitSiteOrigin = null, indexedIssue = null) {
   const fields = 'summary,status,priority,components,labels,issuetype,issuelinks,description,project,created';
   let issueRes;
   try {
-    issueRes = await readJsonAsUser(
+    issueRes = indexedIssue ? { status: 'ok', data: indexedIssue } : await readJsonAsUser(
       'jira',
-      route`/rest/api/3/issue/${issueKey}?fields=${fields}`,
+      route`/rest/api/3/issue/${issueKey}?fields=${fields}&properties=ldd.failureClass,ldd.seed,ldd.evidence`,
     );
   } catch (err) {
     return {
@@ -362,10 +363,16 @@ async function fetchIssueBundle(issueKey, explicitSiteOrigin = null) {
   }
 
   const issue = issueRes.data;
+  // Jira can return fields and app properties in one GET. Retain the
+  // per-property error handling for responses without the properties map.
+  const property = key => issue.properties
+    ? { status: 'ok', value: unwrapJiraProperty(issue.properties[key]) }
+    : readIssuePropertyResult(issueKey, key);
   const [failureClassRes, seedMetaRes, evidenceRes, remoteLinksRes] = await Promise.all([
-    readIssuePropertyResult(issueKey, 'ldd.failureClass'),
-    readIssuePropertyResult(issueKey, 'ldd.seed'),
-    readIssuePropertyResult(issueKey, 'ldd.evidence'),
+    property('ldd.failureClass'),
+    property('ldd.seed'),
+    // Only incidents are reused from JQL. Their evidence is never counted.
+    indexedIssue ? { status: 'not_found' } : property('ldd.evidence'),
     readJsonAsUser('jira', route`/rest/api/3/issue/${issueKey}/remotelink`).catch((err) => ({
       status: 'read_error',
       error: err?.message || 'Could not load remote links',
@@ -533,8 +540,7 @@ export async function loadLearningContext(issueKey, siteUrl = null) {
     return { status: 'error', message: 'Missing required issueKey (for example INC-6).' };
   }
 
-  const resolvedOrigin = await resolveSiteOrigin(siteUrl);
-  const target = await fetchIssueBundle(normalizedKey, resolvedOrigin);
+  const target = await fetchIssueBundle(normalizedKey, extractOrigin(siteUrl));
   if (target.status === 'insufficient_access') {
     return {
       status: 'insufficient_access',
@@ -551,8 +557,16 @@ export async function loadLearningContext(issueKey, siteUrl = null) {
     };
   }
 
+  // The issue's self URL usually gives Rovo the site without a serverInfo call.
+  if (!target.siteOrigin) {
+    target.siteOrigin = await resolveSiteOrigin(null);
+    if (target.siteOrigin) target.url = target.siteOrigin + '/browse/' + target.key;
+  }
+
   const search = target.projectKey
-    ? await searchLearningIssues(target.projectKey)
+    ? await searchLearningIssues(target.projectKey, target.failureClass
+        ? ['status', 'priority', 'created', 'project']
+        : [])
     : { status: 'ok', issues: [] };
   if (search.status !== 'ok') return search;
   const projectIndex = buildProjectFailureIndex(search.issues, target.key);
@@ -568,8 +582,18 @@ export async function loadLearningContext(issueKey, siteUrl = null) {
       .filter((i) => i.failureClass?.classId === targetClassId)
       .map((i) => i.key);
     const relatedKeys = [...new Set([...target.linkedKeys, ...sameClassKeys])];
+    // Reuse only incidents from the viewer's search. Always fetch actions
+    // directly so a status change or a new run is visible before JQL reindexes.
+    const indexedByKey = new Map();
+    for (const issue of search.issues) {
+      const seed = unwrapJiraProperty(issue.properties?.['ldd.seed']);
+      const fc = unwrapJiraProperty(issue.properties?.['ldd.failureClass']);
+      if (fc?.classId === targetClassId && learningKind(issue.fields, seed, fc) === 'incident') {
+        indexedByKey.set(issue.key, issue);
+      }
+    }
     const fetchedRelated = await Promise.all(
-      relatedKeys.map((k) => fetchIssueBundle(k, resolvedOrigin || target.siteOrigin)),
+      relatedKeys.map(k => fetchIssueBundle(k, target.siteOrigin, indexedByKey.get(k))),
     );
     confirmedRelated = fetchedRelated.filter(
       (i) =>
@@ -691,6 +715,16 @@ export async function attachVerificationEvidence(actionKey, rawInput, { issueKey
   const reject = reason => ({ accepted: false, reason });
   if (!issueKey || !actionKey || typeof classId !== 'string' || !classId.trim()) return reject('Select a confirmed failure class and action.');
 
+  if (typeof actionKey !== 'string' || !/^[A-Z][A-Z0-9_]*-[0-9]+$/.test(actionKey)) {
+    return reject('Invalid corrective action key.');
+  }
+
+  // Serialize the complete read/check/append, including the first Jira read.
+  return withEvidenceLock(actionKey, () => saveEvidence(actionKey, rawInput, issueKey, classId));
+}
+
+async function saveEvidence(actionKey, rawInput, issueKey, classId) {
+  const reject = reason => ({ accepted: false, reason });
   // Fetch the fields and properties together. A failed Jira read must never
   // be interpreted as an empty evidence list on this write path.
   async function readForVerification(key) {
@@ -724,16 +758,22 @@ export async function attachVerificationEvidence(actionKey, rawInput, { issueKey
   const validation = validateEvidenceSubmission(rawInput, action.controlId);
   if (!validation.accepted) return validation;
 
-  // Require a stable, run-specific URL. A duplicate cannot acquire a later
-  // execution time by being submitted again through a different surface.
+  const runId = typeof rawInput.runId === 'string' ? rawInput.runId.trim() : '';
+  if (!runId || runId.length > 200) return reject('Enter a test run ID of up to 200 characters.');
+
+  // Run IDs are unique per action. Keep the URL check for legacy records
+  // and resubmissions of the same run using a different ID.
   const runUrl = value => String(value).split('#')[0].replace(/\/$/, '');
-  if (action.evidence.some(ev => runUrl(ev.url) === runUrl(validation.record.url))) {
+  if (action.evidence.some(ev =>
+    ev.runId === runId || runUrl(ev.url) === runUrl(validation.record.url)
+  )) {
     return reject('This run is already linked. Submit a new test run.');
   }
   const user = await readJsonAsUser('jira', route`/rest/api/3/myself`);
   if (!user.data?.accountId) return reject('Unable to identify the confirming Jira user.');
   const record = {
     ...validation.record,
+    runId,
     confirmedBy: user.data.accountId,
     confirmedAt: new Date().toISOString(),
     classId,

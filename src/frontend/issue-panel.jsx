@@ -122,6 +122,8 @@ const App = () => {
 
   // Evidence form state
   const [showEvidenceForm, setShowEvidenceForm] = useState(false);
+  const [evActionKey, setEvActionKey] = useState('');
+  const [evRunId, setEvRunId] = useState('');
   const [evTitle, setEvTitle] = useState('');
   const [evExecutedAt, setEvExecutedAt] = useState('');
   const [evUrl, setEvUrl] = useState('');
@@ -149,12 +151,27 @@ const App = () => {
     };
   }, []);
 
+  const chooseAction = option => {
+    setEvActionKey(option?.value || '');
+    setEvControlId(option?.controlId || '');
+    setEvidenceFeedback(null);
+    // A draft belongs to its original action. Never carry a PASS to another.
+    setEvTitle('');
+    setEvRunId('');
+    setEvExecutedAt('');
+    setEvUrl('');
+    setEvReviewer('');
+    setEvResult(RESULT_OPTIONS[0]);
+  };
+
   const handleConfirmClass = async (classId, name) => {
     setConfirming(true);
     setClassActionError('');
     try {
       const updated = await invoke('confirmClass', { classId, name });
       setPanelData(updated);
+      setShowEvidenceForm(false);
+      chooseAction(null);
       setEditingClass(false);
       setSelectedClassOption(null);
       setCustomClassName('');
@@ -172,6 +189,8 @@ const App = () => {
     try {
       const updated = await invoke('clearClass');
       setPanelData(updated);
+      setShowEvidenceForm(false);
+      chooseAction(null);
       setEditingClass(false);
       setSelectedClassOption(null);
       setCustomClassName('');
@@ -191,7 +210,8 @@ const App = () => {
       const resultValue =
         typeof evResult === 'string' ? evResult : evResult?.value || 'PASS';
       const res = await invoke('submitEvidence', {
-        actionKey: panelData.ruleEvaluation.targetActionKey,
+        actionKey: evActionKey,
+        runId: evRunId,
         classId: panelData.issue.failureClass?.classId,
         executedAt: evExecutedAt,
         title: evTitle,
@@ -208,17 +228,14 @@ const App = () => {
           message: res.reason,
         });
       } else {
-        setPanelData(res.data);
+        if (res.data) setPanelData(res.data);
+        chooseAction(null);
         setEvidenceFeedback({
-          appearance: 'success',
-          title: 'Evidence saved',
-          message: `Linked passing evidence "${res.record.title}" to ${panelData.ruleEvaluation.targetActionKey}.`,
+          appearance: res.verdict.status === 'Verified' ? 'success' : 'warning',
+          title: 'Evidence saved on ' + evActionKey,
+          message: res.verdict.wording,
         });
         setShowEvidenceForm(false);
-        setEvTitle('');
-        setEvUrl('');
-        setEvExecutedAt('');
-        setEvControlId('');
       }
     } catch (err) {
       setEvidenceFeedback({
@@ -265,12 +282,14 @@ const App = () => {
     lozengeAppearance,
     reasons,
     counts,
-    expectedControlId,
-    targetActionKey,
     acceptedEvidence,
     actionClosureWarning,
     challengedInfo,
   } = ruleEvaluation;
+
+  const actions = panelData.evidenceActions || [];
+  const selectedAction = actions.find(action => action.value === evActionKey) || actions[0];
+  const expectedControlId = selectedAction?.controlId;
 
   const timelineRows = timeline.map((item, idx) => {
     const badge = KIND_BADGE[item.kind] || {
@@ -356,14 +375,13 @@ const App = () => {
               )}
             </Inline>
 
-            {targetActionKey && expectedControlId && issue.failureClass && (
+            {selectedAction && (
               <Button
+                isDisabled={submittingEvidence || editingClass}
                 appearance={status === 'Verified' ? 'subtle' : 'primary'}
                 onClick={() => {
                   const nextOpen = !showEvidenceForm;
-                  if (nextOpen && !evControlId && expectedControlId) {
-                    setEvControlId(expectedControlId);
-                  }
+                  if (nextOpen) chooseAction(actions[0]);
                   setShowEvidenceForm(nextOpen);
                 }}
               >
@@ -381,7 +399,10 @@ const App = () => {
               {confirmationState === 'confirmed' && (
                 <Button
                   appearance="subtle"
+                  isDisabled={submittingEvidence}
                   onClick={() => {
+                    setShowEvidenceForm(false);
+                    chooseAction(null);
                     setEditingClass((v) => !v);
                     setClassActionError('');
                   }}
@@ -574,13 +595,36 @@ const App = () => {
                 </SectionMessage>
               )}
 
-              {showEvidenceForm && targetActionKey && (
+              {showEvidenceForm && selectedAction && (
                 <Box xcss={surfaceCardStyle}>
                   <Stack space="space.100">
                     <Heading as="h5">
-                      Attach verification evidence to {targetActionKey}
+                      Attach verification evidence to {selectedAction.value}
                     </Heading>
 
+                    <Stack space="space.050">
+                      <Label labelFor="ev-action">Corrective action</Label>
+                      <Select
+                        id="ev-action"
+                        options={actions}
+                        value={selectedAction}
+                        isDisabled={submittingEvidence || actions.length === 1}
+                        isClearable={false}
+                        onChange={option => {
+                          const next = actions.find(action => action.value === option?.value);
+                          if (next && next.value !== evActionKey) chooseAction(next);
+                        }}
+                      />
+                    </Stack>
+                    <Stack space="space.050">
+                      <Label labelFor="ev-run">Test run ID</Label>
+                      <Textfield
+                        id="ev-run"
+                        placeholder="e.g. payment-service/88"
+                        value={evRunId}
+                        onChange={e => setEvRunId(e.target.value)}
+                      />
+                    </Stack>
                     <Stack space="space.050">
                       <Label labelFor="ev-title">Evidence title</Label>
                       <Textfield
@@ -654,9 +698,9 @@ const App = () => {
                         isLoading={submittingEvidence}
                         onClick={handleSubmitEvidence}
                       >
-                        Verify & attach
+                        Attach evidence
                       </LoadingButton>
-                      <Button appearance="subtle" onClick={() => setShowEvidenceForm(false)}>
+                      <Button appearance="subtle" isDisabled={submittingEvidence} onClick={() => { setShowEvidenceForm(false); chooseAction(null); }}>
                         Cancel
                       </Button>
                     </Inline>
@@ -687,7 +731,7 @@ const App = () => {
                         </Link>
                         <Code>{ev.controlId}</Code>
                         <Text>
-                          Reviewer: {ev.reviewer} · Run: {ev.executedAt ?? ev.verifiedAt ?? ev.recordedAt} · Recorded: {ev.recordedAt}
+                          {ev.runId ? 'Run ID: ' + ev.runId + ' · ' : ''}Reviewer: {ev.reviewer} · Run: {ev.executedAt ?? ev.verifiedAt ?? ev.recordedAt} · Recorded: {ev.recordedAt}
                         </Text>
                       </Inline>
                     ))}

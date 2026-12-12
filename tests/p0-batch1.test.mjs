@@ -17,6 +17,10 @@ const mockSdk = `
 
 const hooks = registerHooks({
   resolve(specifier, context, nextResolve) {
+    if (specifier === '@forge/kvs') {
+      const stub = 'export const kvs = { set() {}, get() {}, delete() {} };';
+      return { url: 'data:text/javascript,' + encodeURIComponent(stub), shortCircuit: true };
+    }
     if (specifier === '@forge/api') {
       return { url: `data:text/javascript,${encodeURIComponent(mockSdk)}`, shortCircuit: true };
     }

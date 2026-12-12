@@ -22,6 +22,7 @@ import {
   loadDiscussionContext,
   loadLearningContext,
 } from './services/atlassian-data.js';
+import { savedEvidenceStatus } from './rules/evidence-view.js';
 import { evaluateLearningStatus } from './rules/learning-rules.js';
 
 /** Rovo interprets the discussion. This action only retrieves its sources. */
@@ -204,15 +205,17 @@ export async function linkEvidence(payload) {
     };
   }
 
-  const afterCtx = await loadLearningContext(String(payload.issueKey).trim().toUpperCase());
-  const afterEval =
+  const afterCtx = await loadLearningContext(String(payload.issueKey).trim().toUpperCase())
+    .catch(() => ({ status: 'read_error' }));
+  const evaluation =
     afterCtx.status === 'ok'
       ? evaluateLearningStatus({
           target: afterCtx.target,
           relatedIssues: afterCtx.confirmedRelated,
           pages: afterCtx.pages,
         })
-      : { status: afterCtx.status, wording: 'Evidence saved. Refresh to check status.', reasons: [] };
+      : null;
+  const afterEval = savedEvidenceStatus(evaluation, actionKey, outcome.record);
 
   console.log(
     `[linkEvidence] accepted actionKey=${actionKey} newStatus="${afterEval.status}" elapsedMs=${Date.now() - startedAt}`,

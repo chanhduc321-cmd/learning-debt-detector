@@ -76,7 +76,7 @@ learning-debt-detector/
 ## Quick Start
 
 ### Prerequisites
-- Node.js (v20+ recommended)
+- Node.js 24 LTS
 - Atlassian Forge CLI (`npm install -g @forge/cli`)
 - An Atlassian Cloud developer site with Jira, Confluence, and Rovo enabled
 
@@ -113,3 +113,27 @@ Seed metadata retains its incident or corrective-action role. The
 Routine Tasks, Stories and Bugs stay out even when their component matches
 an incident. Confirming a failure class manually opts an issue into tracking.
 A failed page stops the search so partial counts are never presented as totals.
+
+## Verification evidence
+
+Choose a **Done** corrective action in the confirmed failure class. Changing
+actions clears the draft and fills the selected control ID. Supply the actual
+test run ID (for example `payment-service/88`), its URL, execution timestamp
+including time zone, result and reviewer. The panel and Rovo reject duplicate
+run IDs on the same action and repeated run URLs, including legacy URLs.
+
+Saving a passing run and verifying the class are separate outcomes. The
+refreshed status reflects coverage and recurrences. If the new run is not yet
+visible, refresh the issue before drawing a conclusion.
+
+### Installation and local checks
+
+Existing installations need approval for the new `storage:app` scope.
+Forge KVS holds only a short-lived lock per action within one installation.
+Both app entry points take the lock before reading and appending to Jira.
+The lock does not coordinate direct edits from Jira or other applications.
+Evidence remains in the Jira issue property and is read and written as the user.
+
+Run `npm ci` and `npm test`. The simulated T14 check counts API requests for
+a cold Stripe panel and checks dashboard counts with 1,000 issues. T15 uses
+mock Jira and KVS transports to exercise simultaneous panel and Rovo writes.

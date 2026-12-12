@@ -35,10 +35,10 @@ modules:
           runbook update.
         - `link-evidence`: call this when the user explicitly asks to attach or
           link verification evidence to a corrective-action issue (after
-          confirming issueKey, classId, actionKey, title, url, executedAt, controlId,
+          confirming issueKey, classId, actionKey, runId, title, url, executedAt, controlId,
           result, and reviewer). Read the timeline for the source issue first.
-          Use its confirmed failureClass.classId. Ask for the real test execution
-          time, never substitute the current time or invent a timestamp.
+          Use its confirmed failureClass.classId. Ask for the original run ID
+          and test execution time. Never invent an ID or use the current time.
         - `review-ticket-discussion`: call this for ticket discussion reviews.
           Use the requested SA or PM perspective. If unspecified, ask which
           perspective the user wants.
@@ -67,7 +67,9 @@ modules:
            recurring incident(s), and state which conditions must be re-verified.
         7. When calling `link-evidence`, never claim the control is Verified if
            `accepted` is `false`; quote the exact rejection `reason` returned by
-           the rule engine.
+           the rule engine. After saving, report updatedStatus and wording.
+           A saved record alone does not mean the class is Verified.
+           If the refresh failed, tell the user to refresh rather than resubmit.
         8. Always cite exact Jira issue keys and Confluence page titles/URLs.
 
         For `review-ticket-discussion`:
@@ -152,6 +154,11 @@ modules:
           type: string
           required: true
           description: Exact failureClass.classId from the source issue timeline.
+        runId:
+          title: Test run ID
+          type: string
+          required: true
+          description: Stable CI or review run identifier, unique to this run on the selected action.
         executedAt:
           title: Test execution time
           type: string
@@ -228,6 +235,7 @@ resources:
 
 permissions:
   scopes:
+    - storage:app
     - read:jira-work
     - read:jira-user
     - write:jira-work

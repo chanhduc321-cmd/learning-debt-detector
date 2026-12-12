@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
@@ -6,6 +7,11 @@ import { evaluateLearningStatus, validateEvidenceSubmission } from '../src/rules
 // Replace only the Forge transport and resolver registry. Both entry points
 // exercise the actual Jira normalization, validation and persistence code.
 const sdk = {
+  '@forge/kvs': `export const kvs = {
+    set: (...args) => globalThis.testLocks.set(...args),
+    get: key => globalThis.testLocks.get(key),
+    delete: key => globalThis.testLocks.delete(key),
+  };`,
   '@forge/api': `
     export const route = String.raw;
     export default { asUser: () => ({ requestJira: globalThis.verificationJira }) };
@@ -68,7 +74,11 @@ test('T02: order-independent control coverage and correct pending action', () =>
 test('T02: open or unbound actions cannot lend evidence', () => {
   const a = action('PAY-2', 'retry', [run('retry', 'A')]);
   const b = action('PAY-3', 'breaker');
-  assert.equal(evaluate({ ...a, statusCategory: 'new' }, b).status, 'Applied');
+  const open = { ...a, statusCategory: 'new' };
+  const pending = evaluate(open, b);
+  assert.equal(pending.status, 'Applied');
+  assert.equal(pending.counts.acceptedEvidence, 0);
+  assert.equal(evaluate(open, action('PAY-4', 'retry')).status, 'Applied');
   assert.equal(evaluate(a, { ...b, controlId: null, evidence: a.evidence }).status, 'Applied');
 });
 
@@ -90,7 +100,23 @@ test('T03: require a real, timezone-qualified execution time on new submissions'
   }
 });
 
+const viewer = new AsyncLocalStorage();
 function jira(t) {
+  const locks = new Map();
+  globalThis.testLocks = {
+    async set(key, owner, options) {
+      assert.equal(options.keyPolicy, 'FAIL_IF_EXISTS');
+      assert.ok(options.ttl.value > 0);
+      if (locks.has(key)) throw Object.assign(new Error('busy'), { responseDetails: { status: 409 } });
+      locks.set(key, owner);
+    },
+    get: key => locks.get(key),
+    delete: key => locks.delete(key),
+  };
+  t.after(() => {
+    assert.equal(locks.size, 0);
+    delete globalThis.testLocks;
+  });
   const source = { key: 'PAY-1', fields: { project: { key: 'PAY' }, labels: ['incident'] },
     properties: { 'ldd.failureClass': failureClass } };
   const dest = { key: 'PAY-2', fields: {
@@ -98,16 +124,19 @@ function jira(t) {
     status: { statusCategory: { key: 'done' } }, description: 'Control: retry',
   }, properties: { 'ldd.failureClass': failureClass } };
   const writes = [];
+  const others = [];
   globalThis.verificationJira = async (path, options = {}) => {
-    if (path.endsWith('/myself')) return Response.json({ accountId: 'jira-user' });
+    if (path.endsWith('/myself')) return Response.json({ accountId: viewer.getStore() || 'jira-user' });
     if (path.endsWith('/serverInfo')) return Response.json({ baseUrl: 'https://demo.invalid' });
-    if (path.endsWith('/search/jql')) return Response.json({ issues: [] });
-    const issue = path.includes('/PAY-2') ? dest : source;
+    const issues = [source, dest, ...others];
+    if (path.endsWith('/search/jql')) return Response.json({ issues });
+    const issue = issues.find(i => i.key === path.split('/')[5].split('?')[0]);
+    assert.ok(issue, path);
     if (options.method === 'PUT') {
-      assert.equal(path, '/rest/api/3/issue/PAY-2/properties/ldd.evidence');
+      assert.equal(path, '/rest/api/3/issue/' + issue.key + '/properties/ldd.evidence');
       const rows = JSON.parse(options.body);
       writes.push(rows);
-      dest.properties['ldd.evidence'] = rows;
+      issue.properties['ldd.evidence'] = rows;
       return new Response(null, { status: 204 });
     }
     if (path.endsWith('/remotelink')) return Response.json([]);
@@ -117,12 +146,12 @@ function jira(t) {
     return Response.json(issue);
   };
   t.after(() => { delete globalThis.verificationJira; });
-  return { source, dest, writes };
+  return { source, dest, writes, others };
 }
 
 const input = {
   ...run('retry','R1','2025-12-10T08:00:00+07:00'), actionKey: 'PAY-2', issueKey: 'PAY-1',
-  classId: 'timeout', confirmedBy: 'untrusted', confirmedAt: '2000-01-01', expectedControlId: 'retry',
+  runId: 'R1', classId: 'timeout', confirmedBy: 'untrusted', confirmedAt: '2000-01-01', expectedControlId: 'retry',
 };
 const panel = payload => handler.submitEvidence({
   payload, context: { extension: { issue: { key: 'PAY-1' } }, siteUrl: 'https://demo.invalid' },
@@ -168,4 +197,92 @@ test('T03: identical instants in different time zones do not prove a later run',
 test('T13: proof stays bound to the confirmed class after a reclassification', () => {
   const old = { ...run('retry', 'R1'), classId: 'other' };
   assert.equal(evaluate(action('PAY-2', 'retry', [old])).status, 'Applied');
+});
+
+const readPanel = () => handler.getPanelData({
+  context: { extension: { issue: { key: 'PAY-1' } }, siteUrl: 'https://demo.invalid' },
+});
+const second = { ...input, runId: 'R2', url: 'https://ci.example.com/R2', executedAt: '2025-12-12T01:00:00Z' };
+
+test('BUG-10: choose another Done action and save its control on that ticket only', async t => {
+  const { dest, others } = jira(t);
+  const another = structuredClone(dest);
+  another.key = 'PAY-3';
+  another.fields.description = 'Control: breaker';
+  const open = structuredClone(dest);
+  open.key = 'PAY-4';
+  open.fields.status.statusCategory.key = 'new';
+  others.push(another, open);
+  const model = await readPanel();
+  assert.deepEqual(model.evidenceActions.map(a => [a.value, a.controlId]).sort(),
+    [['PAY-2', 'retry'], ['PAY-3', 'breaker']]);
+  const option = model.evidenceActions.find(a => a.value === another.key);
+  const saved = await panel({ ...input, actionKey: option.value, controlId: option.controlId });
+  assert.equal(saved.accepted, true);
+  assert.equal(saved.verdict.status, 'Applied');
+  assert.match(saved.verdict.wording, /1\/2/);
+  assert.equal(another.properties['ldd.evidence'][0].controlId, 'breaker');
+  assert.equal(dest.properties['ldd.evidence'], undefined);
+});
+
+test('T15: two concurrent users save different runs through panel and Rovo', async t => {
+  jira(t);
+  const results = await Promise.all([
+    viewer.run('alice', () => panel(input)),
+    viewer.run('bob', () => linkEvidence(second)),
+  ]);
+  assert.ok(results.every(r => r.accepted));
+  const { ruleEvaluation } = await readPanel();
+  assert.deepEqual(ruleEvaluation.acceptedEvidence.map(r => [r.runId, r.confirmedBy]).sort(),
+    [['R1', 'alice'], ['R2', 'bob']]);
+});
+
+test('T15: conflicting concurrent submissions and later replays preserve the original run', async t => {
+  const { writes } = jira(t);
+  const replay = { ...second, runId: ' R1 ' };
+  const results = await Promise.all([panel(input), linkEvidence(replay)]);
+  assert.equal(results.filter(r => r.accepted).length, 1);
+  const original = results.find(r => r.accepted).record;
+  assert.equal((await panel({ ...replay, url: 'https://other.example.com/alt' })).accepted, false);
+  assert.equal((await linkEvidence({ ...second, url: original.url + '#details' })).accepted, false);
+  assert.equal((await panel({ ...second, runId: ' ' })).accepted, false);
+  assert.equal(writes.length, 1);
+  const records = (await readPanel()).ruleEvaluation.acceptedEvidence;
+  assert.equal(records.length, 1);
+  assert.equal(records[0].runId, 'R1');
+  assert.equal(records[0].executedAt, original.executedAt);
+});
+
+test('BUG-14: a successful save can still be Challenged until a later run passes', async t => {
+  const { source } = jira(t);
+  source.fields.created = '2025-12-11T00:00:00Z';
+  const old = await panel(input);
+  assert.equal(old.accepted, true);
+  assert.equal(old.verdict.status, 'Challenged');
+  assert.match(old.verdict.wording, /^Challenged/);
+  assert.equal((await linkEvidence(second)).updatedStatus, 'Verified');
+});
+
+test('BUG-14: unavailable or stale refresh never reports a failed save or verified control', async t => {
+  const { writes } = jira(t);
+  const request = globalThis.verificationJira;
+  let stale = false;
+  globalThis.verificationJira = (path, opts) => path.endsWith('/search/jql')
+    ? (stale ? Response.json({ issues: [] }) : new Response(null, { status: 500 }))
+    : request(path, opts);
+  const result = await panel(input);
+  assert.equal(result.accepted, true);
+  assert.equal(result.verdict.status, 'Refresh required');
+  stale = true;
+  assert.equal((await linkEvidence(second)).updatedStatus, 'Refresh required');
+  assert.equal(writes.length, 2);
+});
+
+test('T15: storage failure never falls back to an unlocked Jira write', async t => {
+  const { writes } = jira(t);
+  globalThis.testLocks.set = () => {
+    throw Object.assign(new Error('storage denied'), { responseDetails: { status: 403 } });
+  };
+  await assert.rejects(panel(input), /storage denied/);
+  assert.equal(writes.length, 0);
 });
