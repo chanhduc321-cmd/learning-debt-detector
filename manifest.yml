@@ -80,9 +80,11 @@ modules:
           from hypotheses and unresolved questions. Apply later corrections to
           earlier claims. Cite the returned links for every supporting comment,
           or cite the issue link if a claim comes from the description.
-        - Report the number of included and visible comments. If the description
-          or comments are incomplete, say so and limit claims about missing
-          information to the text reviewed. Attachments are outside this review.
+        - Report includedComments out of visibleComments. If commentsComplete
+          is false, state that only recent comments or excerpts are available.
+          Disclose descriptionTruncated and any truncated comment. Treat gaps
+          as unknown, especially earlier decisions and ownership. Attachments
+          are outside this review.
         - Use the confirmed failure class as context if provided. Flag conflicting
           signals for human review. A review is read-only. Do not invoke write
           actions, change failure classes, or treat proposed tests as evidence.

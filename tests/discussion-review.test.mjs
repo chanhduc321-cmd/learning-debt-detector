@@ -54,7 +54,7 @@ function mockDiscussion(t, readComments, failureClass = null) {
       return failureClass ? Response.json({ value: failureClass }) : new Response(null, { status: 404 });
     }
     assert.equal(url.pathname, `${issuePath}/comment`);
-    assert.equal(url.searchParams.get('orderBy'), 'created');
+    assert.equal(url.searchParams.get('orderBy'), '-created');
     const offset = Number(url.searchParams.get('startAt'));
     offsets.push(offset);
     return readComments(offset);
@@ -67,7 +67,7 @@ test('discussion brings both pages and exact source links into the SA review', a
   const classInfo = { classId: 'stripe-timeout', name: 'Stripe timeout' };
   const offsets = mockDiscussion(t, (offset) => Response.json({
     total: 2,
-    comments: [offset === 0
+    comments: [offset === 1
       ? comment(1, 'Stripe is at it again. QA confirmed the first charge succeeded.')
       : comment(2, 'The app retried and created a second charge.')],
   }), classInfo);
@@ -94,15 +94,38 @@ test('discussion brings both pages and exact source links into the SA review', a
 test('PM review returns partial coverage when the discussion exceeds its budget', async (t) => {
   mockDiscussion(t, () => Response.json({
     total: 2,
-    comments: [comment(1, 'Waiting for transaction ID.'), comment(2, 'x'.repeat(25000))],
+    comments: [comment(2, 'Correction: QA found only one charge.'), comment(1, 'x'.repeat(25000))],
   }));
 
   const review = await reviewTicketDiscussion({ issueKey: 'INC-6', perspective: 'pm' });
   assert.equal(review.perspective, 'pm');
   assert.equal(review.failureClass, null);
-  assert.deepEqual(review.comments.map(({ id }) => id), ['1']);
+  assert.deepEqual(review.comments.map(({ id }) => id), ['2']);
+  assert.match(review.comments[0].text, /Correction/);
   assert.equal(review.coverage.visibleComments, 2);
   assert.equal(review.coverage.commentsComplete, false);
+});
+
+test('PM sees a Jira mention and formatted text in one coherent sentence', async (t) => {
+  const entry = comment(1, '');
+  entry.body.content[0].content = [
+    { type: 'mention', attrs: { text: '@Linh' } },
+    { type: 'text', text: ' will check ' },
+    { type: 'text', text: 'retry', marks: [{ type: 'strong' }] },
+    { type: 'text', text: ' logic.' },
+  ];
+  mockDiscussion(t, () => Response.json({ total: 1, comments: [entry] }));
+  const review = await reviewTicketDiscussion({ issueKey: 'INC-6', perspective: 'pm' });
+  assert.equal(review.comments[0].text, '@Linh will check retry logic.');
+});
+
+test('an oversized latest comment retains the final correction and signals partial coverage', async (t) => {
+  const entry = comment(1, 'log '.repeat(7000) + 'Correction: test failed.');
+  mockDiscussion(t, () => Response.json({ total: 1, comments: [entry] }));
+  const review = await reviewTicketDiscussion({ issueKey: 'INC-6', perspective: 'sa' });
+  assert.equal(review.coverage.commentsComplete, false);
+  assert.equal(review.comments[0].truncated, true);
+  assert.match(review.comments[0].text, /Correction: test failed\.$/);
 });
 
 test('a comment endpoint denied by Jira produces an access error rather than an empty review', async (t) => {

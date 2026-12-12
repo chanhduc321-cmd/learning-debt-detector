@@ -34,8 +34,12 @@ function extractAdfText(node) {
   if (!node) return '';
   if (typeof node === 'string') return node;
   if (node.type === 'text') return node.text || '';
+  if (node.type === 'mention') return node.attrs?.text || '@[user]';
+  if (node.type === 'inlineCard') return node.attrs?.url || '';
+  if (node.type === 'hardBreak') return '\n';
   if (Array.isArray(node.content)) {
-    return node.content.map(extractAdfText).filter(Boolean).join('\n');
+    const inline = ['paragraph', 'heading', 'codeBlock'].includes(node.type);
+    return node.content.map(extractAdfText).filter(Boolean).join(inline ? '' : '\n');
   }
   return '';
 }
@@ -180,8 +184,8 @@ export async function loadDiscussionContext(issueKey) {
   const descriptionLimit = 6000;
   const pageSize = 50;
   const commentLimit = 150;
-  // Keep the chronological prefix small enough for the agent to review. Stop
-  // before a comment that would exceed the budget and disclose missing context.
+  // Fetch newest first so the budget preserves late corrections and decisions.
+  // Restore chronological order before presenting the discussion to Rovo.
   const discussionLimit = 24000;
   const comments = [];
   const seen = new Set();
@@ -192,7 +196,7 @@ export async function loadDiscussionContext(issueKey) {
   while (startAt < commentLimit) {
     const page = await readJsonAsUser(
       'jira',
-      route`/rest/api/3/issue/${issue.key}/comment?startAt=${startAt}&maxResults=${pageSize}&orderBy=created`,
+      route`/rest/api/3/issue/${issue.key}/comment?startAt=${startAt}&maxResults=${pageSize}&orderBy=-created`,
     );
     if (page.status !== 'ok') return page;
     const { comments: entries, total } = page.data;
@@ -217,7 +221,8 @@ export async function loadDiscussionContext(issueKey) {
         // A very large first comment should still be represented, with an
         // explicit truncation marker so it cannot count as fully reviewed.
         if (comments.length === 0) {
-          comments.push({ ...comment, text: comment.text.slice(0, 6000), truncated: true });
+          const excerpt = comment.text.slice(0, 3000) + '\n[…]\n' + comment.text.slice(-3000);
+          comments.push({ ...comment, text: excerpt, truncated: true });
         }
         return buildContext(false);
       }
@@ -244,7 +249,7 @@ export async function loadDiscussionContext(issueKey) {
       failureClass: failureClass?.classId
         ? { classId: failureClass.classId, name: failureClass.name }
         : null,
-      comments,
+      comments: comments.reverse(),
       coverage: {
         includedComments: comments.length,
         visibleComments,
