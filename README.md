@@ -80,3 +80,15 @@ npm test
 ## License
 
 This project is licensed under the [MIT License](LICENSE).
+
+## Incident queue
+
+Both the dashboard and the Jira panel follow every JQL result page visible to
+the viewer. The queue includes unclassified issues of type **Incident** or
+with the **incident** label. For custom or localized types use the label.
+Seed metadata retains its incident or corrective-action role. The
+**corrective-action** label keeps remediation work out of the incident queue.
+
+Routine Tasks, Stories and Bugs stay out even when their component matches
+an incident. Confirming a failure class manually opts an issue into tracking.
+A failed page stops the search so partial counts are never presented as totals.
