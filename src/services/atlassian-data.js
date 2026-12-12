@@ -430,6 +430,20 @@ function buildProjectFailureIndex(issues, excludeKey) {
 }
 
 /**
+ * Classifies a Confluence page into `'postmortem'`, `'runbook'`, or `'unknown'`.
+ * Never defaults ordinary untagged Confluence notes to `'postmortem'`.
+ */
+export function classifyConfluenceDocType(title, meta) {
+  if (meta?.docType === 'postmortem' || meta?.docType === 'runbook') {
+    return meta.docType;
+  }
+  const cleanTitle = String(title || '');
+  if (/\brunbook\b/i.test(cleanTitle)) return 'runbook';
+  if (/\bpost[\s-]?mortem\b|\brca\b/i.test(cleanTitle)) return 'postmortem';
+  return 'unknown';
+}
+
+/**
  * Fetches a Confluence page and its `ldd.meta` property as the current user.
  * Returns `{ status: 'insufficient_access' }` if the viewer lacks permission.
  */
@@ -472,9 +486,7 @@ async function fetchConfluencePage(pageId, fallbackTitle, fallbackUrl, siteOrigi
     spaceId: page.spaceId,
     title: page.title,
     url: buildConfluenceUrl(fallbackUrl, page, siteOrigin),
-    docType:
-      meta?.docType ||
-      (page.title.toLowerCase().includes('runbook') ? 'runbook' : 'postmortem'),
+    docType: classifyConfluenceDocType(page.title, meta),
     failureClassId: meta?.failureClassId || null,
     updatedAt: meta?.updatedAt || page.version?.createdAt || null,
     excerpt: stripHtml(page.body?.storage?.value).slice(0, 2000),
@@ -503,8 +515,7 @@ async function findExtraPagesInSpace(spaceId, alreadyFetchedIds, targetClassId, 
   return fetched.filter(
     (p) =>
       p.status === 'insufficient_access' ||
-      !targetClassId ||
-      p.failureClassId === targetClassId,
+      (targetClassId ? p.failureClassId === targetClassId : p.docType !== 'unknown'),
   );
 }
 
@@ -618,8 +629,8 @@ export async function loadLearningContext(issueKey, siteUrl = null) {
  * Persists a human-confirmed failure class on a Jira issue (`ldd.failureClass`).
  */
 export async function confirmFailureClass(issueKey, { classId, name, confirmedBy }) {
-  const cleanName = String(name || '').trim();
-  const cleanId = String(classId || '').trim() || slugifyClassName(cleanName);
+  const cleanName = String(name || '').normalize('NFC').trim();
+  const cleanId = String(classId || '').normalize('NFC').trim() || slugifyClassName(cleanName);
 
   if (!cleanId || !cleanName) {
     throw new Error('Failure class name is required.');

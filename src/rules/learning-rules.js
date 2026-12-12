@@ -542,12 +542,15 @@ export function buildTimelineEvents({ target, relatedIssues = [], pages = [] }) 
       continue;
     }
 
+    const docType =
+      page.docType === 'runbook' || page.docType === 'postmortem' ? page.docType : 'unknown';
     const displayDate = formatDisplayDate(page.updatedAt);
     events.push({
       date: displayDate,
       timestamp: page.updatedAt || '',
-      kind: page.docType || 'postmortem',
-      keyOrId: page.docType === 'runbook' ? 'Runbook' : 'Postmortem',
+      kind: docType,
+      keyOrId:
+        docType === 'runbook' ? 'Runbook' : docType === 'postmortem' ? 'Postmortem' : 'Confluence',
       title: page.title,
       url: page.url || null,
       statusLabel: displayDate ? `Updated ${displayDate}` : 'Confluence',

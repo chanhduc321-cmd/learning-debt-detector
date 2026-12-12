@@ -218,7 +218,7 @@ function createClient(config) {
     get: (p, o) => request('GET', p, undefined, o),
     post: (p, b) => request('POST', p, b),
     put: (p, b) => request('PUT', p, b),
-    del: (p) => request('DELETE', p),
+    del: (p, o) => request('DELETE', p, undefined, o),
   };
 }
 
@@ -416,8 +416,8 @@ async function upsertIssue(api, ctx, spec) {
   return { key: created.key, id: created.id, created: true, links: [] };
 }
 
-/** Writes the app-facing issue properties (seed metadata, class, evidence). */
-async function writeIssueProperties(api, key, spec) {
+/** Writes or resets the app-facing issue properties (seed metadata, class, evidence). */
+export async function writeIssueProperties(api, key, spec) {
   const cls = FAILURE_CLASSES[spec.classId];
   await api.put(`/rest/api/3/issue/${key}/properties/ldd.seed`, {
     seedId: spec.id,
@@ -433,13 +433,20 @@ async function writeIssueProperties(api, key, spec) {
       confirmedBy: 'seed',
       confirmedAt: isoDaysAgo(spec.daysAgo),
     });
+  } else {
+    await api.del(`/rest/api/3/issue/${key}/properties/ldd.failureClass`, { allow404: true });
   }
 
   if (spec.evidence?.length) {
     await api.put(
       `/rest/api/3/issue/${key}/properties/ldd.evidence`,
-      spec.evidence.map((e) => ({ ...e, recordedAt: isoDaysAgo(e.daysAgo), daysAgo: undefined })),
+      spec.evidence.map((e) => {
+        const ts = isoDaysAgo(e.daysAgo);
+        return { ...e, executedAt: ts, recordedAt: ts, daysAgo: undefined };
+      }),
     );
+  } else {
+    await api.del(`/rest/api/3/issue/${key}/properties/ldd.evidence`, { allow404: true });
   }
 }
 
@@ -722,7 +729,10 @@ async function main() {
   log.info(`Mapping saved to ${outPath}`);
 }
 
-main().catch((err) => {
-  console.error(`\nSeed failed: ${err.message}`);
-  process.exitCode = 1;
-});
+const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  main().catch((err) => {
+    console.error(`\nSeed failed: ${err.message}`);
+    process.exitCode = 1;
+  });
+}

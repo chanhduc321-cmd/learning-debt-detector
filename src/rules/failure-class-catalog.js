@@ -9,15 +9,17 @@
 const GENERIC_COMPONENT_NAMES = new Set(['other', 'unknown', 'unassigned', 'none']);
 
 /**
- * Normalizes a human-entered Failure Class name into a canonical slug ID.
- * Returns an empty string if the input has no alphanumeric characters.
+ * Normalizes a human-entered Failure Class name into a canonical Unicode-safe
+ * slug ID (preserving letters/numbers in NFC form so distinct diacritics do
+ * not collide while NFC/NFD equivalents collapse to the same ID).
  */
 export function slugifyClassName(name) {
   return String(name || '')
+    .normalize('NFC')
     .trim()
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-|-$/g, '');
+    .replace(/[^\p{L}\p{N}]+/gu, '-')
+    .replace(/^-+|-+$/g, '');
 }
 
 /**
@@ -52,10 +54,11 @@ export function buildFailureClassCatalog(projectIndex, targetComponent) {
   const byId = new Map();
 
   for (const issue of projectIndex || []) {
-    const classId = issue?.failureClass?.classId;
+    const rawClassId = issue?.failureClass?.classId;
+    const classId = rawClassId ? String(rawClassId).normalize('NFC') : '';
     if (!classId) continue;
 
-    const name = issue.failureClass.name || classId;
+    const name = String(issue.failureClass.name || classId).normalize('NFC');
     if (!byId.has(classId)) {
       byId.set(classId, {
         classId,
