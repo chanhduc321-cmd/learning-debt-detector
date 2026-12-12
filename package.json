@@ -4,7 +4,14 @@
   "description": "Rovo-powered Atlassian Forge app that surfaces unverified post-incident corrective actions before failures recur.",
   "main": "index.js",
   "scripts": {
-    "test": "node --test tests/learning-rules.test.mjs"
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@forge/api": "^8.6.0",
+    "@forge/bridge": "^7.5.0",
+    "@forge/react": "^12.6.1",
+    "@forge/resolver": "^2.0.2",
+    "react": "^18.3.1"
   },
   "private": true
 }
