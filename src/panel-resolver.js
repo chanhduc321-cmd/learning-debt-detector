@@ -13,6 +13,7 @@
  */
 
 import Resolver from '@forge/resolver';
+import { evidenceOptions, savedEvidenceStatus } from './rules/evidence-view.js';
 import {
   attachVerificationEvidence,
   clearFailureClass,
@@ -65,6 +66,7 @@ async function buildPanelViewModel(issueKey, siteUrl = null) {
     },
     confirmationState: target.failureClass ? 'confirmed' : 'unconfirmed',
     suggestedClasses,
+    evidenceActions: evidenceOptions(target, confirmedRelated, ruleEvaluation.targetActionKey),
     ruleEvaluation,
     timeline,
   };
@@ -110,10 +112,15 @@ resolver.define('submitEvidence', async (req) => {
     };
   }
 
-  const data = await buildPanelViewModel(issueKey, req.context?.siteUrl || null);
+  // The PUT already succeeded. A refresh failure must not invite a retry.
+  const refreshed = await buildPanelViewModel(issueKey, req.context?.siteUrl || null)
+    .catch(() => null);
+  const data = refreshed?.status === 'ok' ? refreshed : null;
+  const verdict = savedEvidenceStatus(data?.ruleEvaluation, input.actionKey, outcome.record);
   return {
     accepted: true,
     record: outcome.record,
+    verdict,
     data,
   };
 });

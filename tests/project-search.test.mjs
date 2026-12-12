@@ -2,14 +2,15 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
 import { evaluateLearningStatus } from '../src/rules/learning-rules.js';
-import { FAILURE_CLASSES, ISSUES } from '../scripts/seed/seed-data.mjs';
+import { FAILURE_CLASSES, ISSUES, PAGES } from '../scripts/seed/seed-data.mjs';
 
 const sdk = `
   export const route = String.raw;
-  export default { asUser: () => ({ requestJira: globalThis.projectJira }) };
+  export default { asUser: () => ({ requestJira: globalThis.projectJira, requestConfluence: globalThis.projectPage }) };
 `;
 const hooks = registerHooks({
   resolve(id, ctx, next) {
+    if (id === '@forge/kvs') return { shortCircuit: true, url: 'data:text/javascript,export const kvs = {}' };
     if (id === '@forge/api') return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(sdk) };
     return next(id, ctx);
   },
@@ -32,7 +33,10 @@ function seedIssues() {
     const row = issue(index + 1, spec.kind === 'incident' ? 'Bug' : 'Task', [spec.kind]);
     row.fields.status = { statusCategory: { key: spec.status } };
     row.fields.components = [{ name: FAILURE_CLASSES[spec.classId].component }];
-    row.properties['ldd.seed'] = { kind: spec.kind };
+    row.properties['ldd.seed'] = {
+      kind: spec.kind,
+      controlId: spec.kind === 'corrective-action' ? FAILURE_CLASSES[spec.classId].controlId : null,
+    };
     if (spec.confirmClass) {
       row.properties['ldd.failureClass'] = { classId: spec.classId, name: FAILURE_CLASSES[spec.classId].name };
     }
@@ -62,7 +66,7 @@ function mockJira(t, rows, search) {
 }
 
 for (const count of [50, 988]) {
-  test('T04: dashboard and panel retain seed behind ' + count + ' recent Tasks', async t => {
+  test('T04/T14: dashboard and panel retain seed behind ' + count + ' recent Tasks', async t => {
     const tasks = Array.from({ length: count }, (_, i) => issue(i + 13, 'Task'));
     const rows = [...tasks, ...seedIssues().reverse()];
     let requests = 0;
@@ -136,4 +140,48 @@ test('BUG-03: repeated or missing cursor and HTTP errors never return partial KP
   last = new Response(null, { status: 403 });
   assert.equal((await loadProjectDashboard('OPS', site)).status, 'insufficient_access');
   assert.equal((await loadLearningContext('OPS-1', site)).status, 'insufficient_access');
+});
+
+test('T14: cold confirmed Stripe panel uses at most 20 data calls with the clean seed', async t => {
+  const rows = seedIssues();
+  rows[5].properties['ldd.failureClass'] = rows[0].properties['ldd.failureClass'];
+  mockJira(t, rows, () => Response.json({ issues: rows }));
+  const request = globalThis.projectJira;
+  let jira = 0;
+  let confluence = 0;
+  globalThis.projectJira = (path, options) => {
+    jira++;
+    if (path.includes('?fields=')) {
+      assert.match(path, /properties=ldd.failureClass,ldd.seed,ldd.evidence/);
+    }
+    if (path.endsWith('/OPS-3/remotelink')) {
+      return Response.json([{ object: { url: site + '/wiki/pages/1', title: PAGES[0].title } }]);
+    }
+    return request(path, options);
+  };
+  globalThis.projectPage = path => {
+    confluence++;
+    if (path.includes('/spaces/')) {
+      return Response.json({ results: PAGES.map((_, i) => ({ id: String(i + 1) })) });
+    }
+    const id = path.split('/')[5].split('?')[0];
+    const page = PAGES[Number(id) - 1];
+    if (path.includes('/properties')) {
+      return Response.json({ results: [{ value: { docType: page.docType, failureClassId: page.classId } }] });
+    }
+    return Response.json({ id, title: page.title, spaceId: '1' });
+  };
+  t.after(() => { delete globalThis.projectPage; });
+  const ctx = await loadLearningContext('OPS-6', site);
+  const result = evaluateLearningStatus({
+    target: ctx.target, relatedIssues: ctx.confirmedRelated, pages: ctx.pages,
+  });
+  t.diagnostic('Cold panel calls: Jira ' + jira + ', Confluence ' + confluence + ', total ' + (jira + confluence));
+  assert.equal(result.status, 'Applied');
+  assert.equal(ctx.suggestedClasses.length, 4);
+  assert.equal(result.counts.incidents, 5);
+  assert.equal(result.counts.doneActions, 1);
+  assert.equal(result.counts.postmortems, 1);
+  assert.equal(result.counts.runbooks, 1);
+  assert.ok(jira + confluence <= 20);
 });
