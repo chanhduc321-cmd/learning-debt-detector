@@ -1,259 +1,220 @@
 /**
  * issue-panel.jsx
  * -----------------------------------------------------------------------------
- * Forge UI Kit 2 (`@forge/react`) panel displayed inside Jira issues.
+ * Forge UI Kit 2 (`@forge/react` ^12.6.1) panel displayed inside Jira issues
+ * (`UX-02A`, `UX-03A1`, `UX-03A2`, `P0-03`, `P1-01..P1-06`, `P2-01`).
  *
- * Layout:
- *   1. Action Closure Prevent banner (when a Done action has no evidence).
- *   2. Hero Summary Card: status Lozenge, component Tag, Done != Verified pill,
- *      action CTA, Failure Class + Control ID, and a compact 4-metric KPI strip.
- *   3. Human Confirmation card (when unconfirmed, e.g. INC-6).
- *   4. Two clean Tabs (`Overview` | `Timeline`):
- *      - Overview: evidence feedback, attach-evidence form, reasons, evidence.
- *      - Timeline: structured 4-column DynamicTable (no duplicate prefixes).
+ * Architecture:
+ *   1. Verdict Card (Status Lozenge + Source Attribution + Primary Reason +
+ *      Multi-control Progress + Single-CTA Next-Step Box).
+ *   2. Save / Revoke / Pending-Sync Refresh Banner (never unlocks early on
+ *      stale reads or refresh errors).
+ *   3. Interactive Recurrence Comparison Card (`Review recurrence` CTA) when
+ *      Challenged.
+ *   4. Inline Classification when Unconfirmed; Progressive Disclosure when
+ *      confirmed (`Failure class & control`, immutable `Evidence history`,
+ *      optional `Rovo assistant`).
+ *   5. Compact single-column Learning Timeline with instant incident/action
+ *      filtering (`Review incidents` / `Review actions` CTAs) and redaction.
  * -----------------------------------------------------------------------------
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import ForgeReconciler, {
   Badge,
   Box,
   Button,
   Code,
-  DynamicTable,
+  EmptyState,
   Heading,
-  HelperMessage,
   Inline,
-  Label,
   Link,
+  LinkButton,
   LoadingButton,
   Lozenge,
+  ProgressBar,
   SectionMessage,
-  Select,
   Spinner,
   Stack,
-  Strong,
-  Tab,
-  TabList,
-  TabPanel,
-  Tabs,
   Tag,
   Text,
-  Textfield,
-  xcss,
+  User,
+  useProductContext,
 } from '@forge/react';
-import { invoke } from '@forge/bridge';
-import { slugifyClassName } from '../rules/failure-class-catalog.js';
+import { invoke, view } from '@forge/bridge';
+import ClassificationSection from './components/ClassificationSection.jsx';
+import EvidenceModal from './components/EvidenceModal.jsx';
+import RevokeEvidenceModal from './components/RevokeEvidenceModal.jsx';
+import {
+  auditEntryActiveStyle,
+  auditEntryRevokedStyle,
+  disclosureBoxStyle,
+  panelRootStyle,
+  raisedBoxStyle,
+  sunkenBoxStyle,
+  surfaceCardStyle,
+  timelineItemStyle,
+  verdictCardStyles,
+} from './components/ui-tokens.js';
+import { EN } from './i18n/en.js';
+import { resolveDisplayTimeZone } from './lib/datetime.js';
+import { derivePanelViewModel, isPendingWriteSynchronized } from './lib/panel-model.js';
 
-const RESULT_OPTIONS = [
-  { label: 'PASS', value: 'PASS' },
-  { label: 'FAIL', value: 'FAIL' },
-];
+function isRenderableAccountId(accountId) {
+  return typeof accountId === 'string' && accountId.trim().length >= 6 && accountId !== 'user';
+}
 
-const KIND_BADGE = {
-  incident: { label: 'Incident', appearance: 'removed' },
-  'corrective-action': { label: 'Action', appearance: 'inprogress' },
-  postmortem: { label: 'Postmortem', appearance: 'new' },
-  runbook: { label: 'Runbook', appearance: 'default' },
-  evidence: { label: 'Evidence', appearance: 'success' },
-  insufficient_access: { label: 'Restricted', appearance: 'default' },
-};
-
-const cardStyle = xcss({
-  borderColor: 'color.border',
-  borderStyle: 'solid',
-  borderWidth: 'border.width',
-  borderRadius: 'border.radius.200',
-  padding: 'space.200',
-  backgroundColor: 'color.background.neutral.subtle',
-});
-
-const surfaceCardStyle = xcss({
-  borderColor: 'color.border',
-  borderStyle: 'solid',
-  borderWidth: 'border.width',
-  borderRadius: 'border.radius.200',
-  padding: 'space.150',
-  backgroundColor: 'elevation.surface',
-});
-
-const kpiTileStyle = xcss({
-  borderColor: 'color.border',
-  borderStyle: 'solid',
-  borderWidth: 'border.width',
-  borderRadius: 'border.radius.100',
-  paddingBlock: 'space.075',
-  paddingInline: 'space.150',
-  backgroundColor: 'elevation.surface',
-});
-
-const TIMELINE_HEAD = {
-  cells: [
-    { key: 'date', content: 'Date', width: 15 },
-    { key: 'type', content: 'Type', width: 15 },
-    { key: 'record', content: 'Record', width: 50 },
-    { key: 'status', content: 'Status', width: 20 },
-  ],
-};
-
-function KpiTile({ label, value }) {
-  return (
-    <Box xcss={kpiTileStyle}>
-      <Stack space="space.025">
-        <Text>{label}</Text>
-        <Heading as="h4">{String(value)}</Heading>
-      </Stack>
-    </Box>
-  );
+function ActorDisplay({ accountId }) {
+  if (!accountId || !String(accountId).trim()) {
+    return <Text size="small">{EN.common.unknown}</Text>;
+  }
+  if (isRenderableAccountId(accountId)) {
+    return <User accountId={accountId} />;
+  }
+  return <Text size="small">{accountId}</Text>;
 }
 
 const App = () => {
-  const [panelData, setPanelData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState('');
-
-  // Human confirmation / Change & Undo state
-  const [editingClass, setEditingClass] = useState(false);
-  const [selectedClassOption, setSelectedClassOption] = useState(null);
-  const [showCustomClass, setShowCustomClass] = useState(false);
-  const [customClassName, setCustomClassName] = useState('');
-  const [confirming, setConfirming] = useState(false);
-  const [classActionError, setClassActionError] = useState('');
-
-  // Evidence form state
-  const [showEvidenceForm, setShowEvidenceForm] = useState(false);
-  const [evActionKey, setEvActionKey] = useState('');
-  const [evRunId, setEvRunId] = useState('');
-  const [evTitle, setEvTitle] = useState('');
-  const [evExecutedAt, setEvExecutedAt] = useState('');
-  const [evUrl, setEvUrl] = useState('');
-  const [evControlId, setEvControlId] = useState('');
-  const [evResult, setEvResult] = useState(RESULT_OPTIONS[0]);
-  const [evReviewer, setEvReviewer] = useState('');
-  const [submittingEvidence, setSubmittingEvidence] = useState(false);
-  const [evidenceFeedback, setEvidenceFeedback] = useState(null);
+  const productContext = useProductContext();
+  const [bridgeTimezone, setBridgeTimezone] = useState(null);
+  const [bridgeContextChecked, setBridgeContextChecked] = useState(false);
 
   useEffect(() => {
     let active = true;
-    invoke('getPanelData')
-      .then((res) => {
+    if (typeof view?.getContext !== 'function') {
+      setBridgeContextChecked(true);
+      return undefined;
+    }
+    Promise.resolve(view.getContext())
+      .then((ctx) => {
         if (!active) return;
-        setPanelData(res);
-        setLoading(false);
+        if (ctx?.timezone) setBridgeTimezone(ctx.timezone);
+        setBridgeContextChecked(true);
       })
-      .catch((err) => {
-        if (!active) return;
-        setLoadError(err?.message || 'Failed to load Learning Debt panel.');
-        setLoading(false);
+      .catch(() => {
+        if (active) setBridgeContextChecked(true);
       });
     return () => {
       active = false;
     };
   }, []);
 
-  const chooseAction = option => {
-    setEvActionKey(option?.value || '');
-    setEvControlId(option?.controlId || '');
-    setEvidenceFeedback(null);
-    // A draft belongs to its original action. Never carry a PASS to another.
-    setEvTitle('');
-    setEvRunId('');
-    setEvExecutedAt('');
-    setEvUrl('');
-    setEvReviewer('');
-    setEvResult(RESULT_OPTIONS[0]);
-  };
+  const jiraTimeZone = productContext?.timezone || bridgeTimezone || null;
+  const contextLoaded = Boolean(productContext) || bridgeContextChecked;
+  const displayTimeZone = resolveDisplayTimeZone(jiraTimeZone).timeZone;
 
-  const handleConfirmClass = async (classId, name) => {
-    setConfirming(true);
-    setClassActionError('');
+  const [panelData, setPanelData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState('');
+
+  // Progressive disclosure & interactive CTA state
+  const [editingClass, setEditingClass] = useState(false);
+  const [showAllTimeline, setShowAllTimeline] = useState(false);
+  const [timelineFilter, setTimelineFilter] = useState('all'); // 'all' | 'incident' | 'corrective-action'
+  const [showRecurrenceReview, setShowRecurrenceReview] = useState(false);
+  const [openClassSection, setOpenClassSection] = useState(false);
+  const [openHistorySection, setOpenHistorySection] = useState(false);
+  const [openRovoSection, setOpenRovoSection] = useState(false);
+
+  // Modals & write synchronization state
+  const [evidenceModalOpen, setEvidenceModalOpen] = useState(false);
+  const [evidenceIsReplacement, setEvidenceIsReplacement] = useState(false);
+  const [modalPreferredActionKey, setModalPreferredActionKey] = useState(null);
+  const [replacementActionKey, setReplacementActionKey] = useState(null);
+  const [revokeTarget, setRevokeTarget] = useState(null);
+  const [actionBanner, setActionBanner] = useState(null);
+  const [pendingWrite, setPendingWrite] = useState(null);
+
+  const loadPanel = useCallback(async () => {
+    setLoading(true);
+    setLoadError('');
     try {
-      const updated = await invoke('confirmClass', { classId, name });
-      setPanelData(updated);
-      setShowEvidenceForm(false);
-      chooseAction(null);
-      setEditingClass(false);
-      setSelectedClassOption(null);
-      setCustomClassName('');
-      setShowCustomClass(false);
+      const res = await invoke('getPanelData');
+      setPanelData(res);
+      setPendingWrite(null);
     } catch (err) {
-      setClassActionError(err?.message || 'Could not confirm failure class.');
+      setLoadError(err?.message || 'Failed to load Learning Debt panel.');
     } finally {
-      setConfirming(false);
+      setLoading(false);
     }
-  };
+  }, []);
 
-  const handleClearClass = async () => {
-    setConfirming(true);
-    setClassActionError('');
+  const refreshPendingSync = useCallback(async () => {
+    if (refreshing) return;
+    setRefreshing(true);
     try {
-      const updated = await invoke('clearClass');
-      setPanelData(updated);
-      setShowEvidenceForm(false);
-      chooseAction(null);
-      setEditingClass(false);
-      setSelectedClassOption(null);
-      setCustomClassName('');
-      setShowCustomClass(false);
-    } catch (err) {
-      setClassActionError(err?.message || 'Could not undo failure class.');
-    } finally {
-      setConfirming(false);
-    }
-  };
+      const res = await invoke('getPanelData');
+      if (!pendingWrite) {
+        setPanelData(res);
+        setActionBanner(null);
+        return;
+      }
 
-  const handleSubmitEvidence = async () => {
-    if (!panelData?.ruleEvaluation) return;
-    setSubmittingEvidence(true);
-    setEvidenceFeedback(null);
-    try {
-      const resultValue =
-        typeof evResult === 'string' ? evResult : evResult?.value || 'PASS';
-      const res = await invoke('submitEvidence', {
-        actionKey: evActionKey,
-        runId: evRunId,
-        classId: panelData.issue.failureClass?.classId,
-        executedAt: evExecutedAt,
-        title: evTitle,
-        url: evUrl,
-        controlId: evControlId,
-        result: resultValue,
-        reviewer: evReviewer,
-      });
+      if (!isPendingWriteSynchronized(pendingWrite, res)) {
+        setPanelData(res);
+        setActionBanner({
+          appearance: 'warning',
+          title:
+            pendingWrite.type === 'revoke'
+              ? EN.panel.revokeRefreshRequiredTitle
+              : EN.panel.saveRefreshRequiredTitle,
+          message: `${EN.panel.syncStillStaleBody} ${EN.panel.syncPendingNotice}`,
+          showRefresh: true,
+          showReplacementCta: false,
+        });
+        return;
+      }
 
-      if (!res.accepted) {
-        setEvidenceFeedback({
-          appearance: 'error',
-          title: 'Evidence rejected',
-          message: res.reason,
+      // Write confirmed visible in refreshed snapshot -> unlock and clear stale banner.
+      const syncedWrite = pendingWrite;
+      setPanelData(res);
+      setPendingWrite(null);
+      if (syncedWrite.type === 'revoke') {
+        setReplacementActionKey(syncedWrite.actionKey);
+        setOpenHistorySection(true);
+        setActionBanner({
+          appearance: 'information',
+          title: EN.panel.revokeSucceededTitle,
+          message: EN.panel.revokeSucceededBody,
+          showRefresh: false,
+          showReplacementCta: true,
         });
       } else {
-        if (res.data) setPanelData(res.data);
-        chooseAction(null);
-        setEvidenceFeedback({
-          appearance: res.verdict.status === 'Verified' ? 'success' : 'warning',
-          title: 'Evidence saved on ' + evActionKey,
-          message: res.verdict.wording,
+        setActionBanner({
+          appearance: res?.ruleEvaluation?.status === 'Verified' ? 'success' : 'warning',
+          title: EN.panel.saveSucceededBannerTitle(syncedWrite.actionKey),
+          message: res?.ruleEvaluation?.wording || '',
+          showRefresh: false,
+          showReplacementCta: false,
         });
-        setShowEvidenceForm(false);
       }
-    } catch (err) {
-      setEvidenceFeedback({
-        appearance: 'error',
-        title: 'Submission error',
-        message: err?.message || 'Could not save verification evidence.',
+    } catch {
+      setActionBanner({
+        appearance: 'warning',
+        title:
+          pendingWrite?.type === 'revoke'
+            ? EN.panel.revokeRefreshRequiredTitle
+            : EN.panel.saveRefreshRequiredTitle,
+        message: `${EN.panel.syncRefreshFailedBody} ${EN.panel.syncPendingNotice}`,
+        showRefresh: true,
+        showReplacementCta: false,
       });
     } finally {
-      setSubmittingEvidence(false);
+      setRefreshing(false);
     }
-  };
+  }, [pendingWrite, refreshing]);
 
-  if (loading) {
+  useEffect(() => {
+    loadPanel();
+  }, [loadPanel]);
+
+  if (loading && !panelData) {
     return (
-      <Box padding="space.150">
+      <Box xcss={panelRootStyle}>
         <Inline space="space.100" alignBlock="center">
           <Spinner size="small" />
-          <Text>Loading Learning Debt status...</Text>
+          <Text>{EN.app.loadingPanel}</Text>
         </Inline>
       </Box>
     );
@@ -261,504 +222,721 @@ const App = () => {
 
   if (loadError) {
     return (
-      <SectionMessage appearance="error" title="Could not load Learning Debt">
-        <Text>{loadError}</Text>
-      </SectionMessage>
+      <Box xcss={panelRootStyle}>
+        <EmptyState
+          header={EN.scenarios.retry.badge}
+          description={loadError}
+          width="narrow"
+          primaryAction={
+            <Button appearance="primary" onClick={loadPanel}>
+              {EN.app.retry}
+            </Button>
+          }
+        />
+      </Box>
     );
   }
 
-  if (!panelData || panelData.status !== 'ok') {
+  const vm = derivePanelViewModel(panelData, { timeZone: displayTimeZone });
+
+  if (!vm.ready) {
     return (
-      <SectionMessage appearance="warning" title="Insufficient access">
-        <Text>{panelData?.message || 'Cannot read this record with your permissions.'}</Text>
-      </SectionMessage>
+      <Box xcss={panelRootStyle}>
+        <SectionMessage
+          appearance={vm.errorType === 'insufficient_access' ? 'warning' : 'error'}
+          title={vm.title}
+        >
+          <Stack space="space.100">
+            <Text>{vm.message}</Text>
+            <Inline>
+              <Button appearance="default" onClick={loadPanel}>
+                {EN.app.refreshPanel}
+              </Button>
+            </Inline>
+          </Stack>
+        </SectionMessage>
+      </Box>
     );
   }
 
-  const { issue, confirmationState, suggestedClasses, ruleEvaluation, timeline } = panelData;
-  const {
-    status,
-    wording,
-    lozengeAppearance,
-    reasons,
-    counts,
-    acceptedEvidence,
-    actionClosureWarning,
-    challengedInfo,
-  } = ruleEvaluation;
+  const { issue, confirmationState, suggestedClasses } = panelData;
+  const isSyncLocked = Boolean(pendingWrite);
 
-  const actions = panelData.evidenceActions || [];
-  const selectedAction = actions.find(action => action.value === evActionKey) || actions[0];
-  const expectedControlId = selectedAction?.controlId;
+  const filteredTimeline =
+    timelineFilter === 'all'
+      ? vm.timeline
+      : vm.timeline.filter((item) => item.kind === timelineFilter);
+  const visibleTimeline = showAllTimeline ? filteredTimeline : filteredTimeline.slice(0, 6);
 
-  const timelineRows = timeline.map((item, idx) => {
-    const badge = KIND_BADGE[item.kind] || {
-      label: item.kind,
-      appearance: 'default',
-    };
-    const isJiraItem =
-      item.kind === 'incident' ||
-      item.kind === 'corrective-action' ||
-      item.kind === 'evidence';
-    const recordLabel = isJiraItem ? `${item.keyOrId}: ${item.title}` : item.title;
+  const openAddEvidenceModal = ({ replacement = false, actionKey = null } = {}) => {
+    if (isSyncLocked || !vm.canOpenEvidenceModal) return;
+    setEvidenceIsReplacement(replacement);
+    setModalPreferredActionKey(
+      actionKey ||
+        (replacement
+          ? replacementActionKey || panelData.ruleEvaluation?.targetActionKey
+          : panelData.ruleEvaluation?.targetActionKey) ||
+        null,
+    );
+    setEvidenceModalOpen(true);
+  };
 
-    return {
-      key: `${item.keyOrId}-${idx}`,
-      cells: [
-        { key: 'date', content: <Text>{item.date || '—'}</Text> },
-        {
-          key: 'type',
-          content: <Lozenge appearance={badge.appearance}>{badge.label}</Lozenge>,
-        },
-        {
-          key: 'record',
-          content: item.url ? (
-            <Link href={item.url} openNewTab>
-              {recordLabel}
-            </Link>
-          ) : (
-            <Text>{recordLabel}</Text>
-          ),
-        },
-        {
-          key: 'status',
-          content: item.statusLabel ? (
-            <Lozenge appearance={item.statusLabel === 'PASS' ? 'success' : 'default'}>
-              {item.statusLabel}
-            </Lozenge>
-          ) : (
-            <Text>—</Text>
-          ),
-        },
-      ],
-    };
-  });
+  const handlePrimaryCta = () => {
+    switch (vm.nextStepKey) {
+      case 'addEvidence':
+        if (vm.canOpenEvidenceModal) {
+          openAddEvidenceModal({
+            replacement: false,
+            actionKey: panelData.ruleEvaluation?.targetActionKey || null,
+          });
+        } else {
+          setOpenHistorySection(true);
+        }
+        break;
+      case 'reviewRecurrence':
+        setShowRecurrenceReview(true);
+        setOpenHistorySection(true);
+        break;
+      case 'viewEvidence':
+        setOpenHistorySection(true);
+        break;
+      case 'reviewAccess':
+      case 'retry':
+        loadPanel();
+        break;
+      case 'confirmClass':
+        setEditingClass(true);
+        break;
+      case 'reviewIncidents':
+        setTimelineFilter('incident');
+        setShowAllTimeline(true);
+        break;
+      case 'reviewActions':
+        setTimelineFilter('corrective-action');
+        setShowAllTimeline(true);
+        break;
+      default:
+        setTimelineFilter('all');
+        setShowAllTimeline(true);
+        break;
+    }
+  };
+
+  const handleEvidenceSaved = (res, actionKey) => {
+    setEvidenceModalOpen(false);
+    const verdictStatus = res?.verdict?.status;
+    if (!res?.data || verdictStatus === 'Refresh required') {
+      setPendingWrite({
+        type: 'submit',
+        actionKey,
+        evidenceId: res?.record?.evidenceId || null,
+        runId: res?.record?.runId || null,
+        url: res?.record?.url || null,
+      });
+      setActionBanner({
+        appearance: 'warning',
+        title: EN.panel.saveRefreshRequiredTitle,
+        message: `${EN.panel.saveRefreshRequiredBody} ${EN.panel.syncPendingNotice}`,
+        showRefresh: true,
+        showReplacementCta: false,
+      });
+      return;
+    }
+
+    setPendingWrite(null);
+    setReplacementActionKey(null);
+    setPanelData(res.data);
+    setActionBanner({
+      appearance: verdictStatus === 'Verified' ? 'success' : 'warning',
+      title: EN.panel.saveSucceededBannerTitle(actionKey),
+      message: res.verdict?.wording || '',
+      showRefresh: false,
+      showReplacementCta: false,
+    });
+  };
+
+  const handleEvidenceRevoked = (res, revokedRecord) => {
+    setRevokeTarget(null);
+    const revokedKey = revokedRecord?.actionKey || null;
+    setReplacementActionKey(revokedKey);
+
+    if (res?.refreshRequired || !res?.data) {
+      setPendingWrite({
+        type: 'revoke',
+        actionKey: revokedKey,
+        evidenceId: revokedRecord?.evidenceId || null,
+        runId: revokedRecord?.runId || null,
+        url: revokedRecord?.url || null,
+      });
+      setActionBanner({
+        appearance: 'warning',
+        title: EN.panel.revokeRefreshRequiredTitle,
+        message: `${EN.panel.revokeRefreshRequiredBody} ${EN.panel.syncPendingNotice}`,
+        showRefresh: true,
+        showReplacementCta: false,
+      });
+      return;
+    }
+
+    setPendingWrite(null);
+    setPanelData(res.data);
+    setOpenHistorySection(true);
+    setActionBanner({
+      appearance: 'information',
+      title: EN.panel.revokeSucceededTitle,
+      message: EN.panel.revokeSucceededBody,
+      showRefresh: false,
+      showReplacementCta: true,
+    });
+  };
+
+  const handleClassUpdated = (updated) => {
+    setPanelData(updated);
+    setEditingClass(false);
+    setActionBanner(null);
+    setPendingWrite(null);
+    setReplacementActionKey(null);
+  };
 
   return (
-    <Stack space="space.150">
-      {/* 1. Action Closure Prevent banner (T4.4) */}
-      {actionClosureWarning && (
-        <SectionMessage appearance="warning" title={actionClosureWarning.badge}>
-          <Text>{actionClosureWarning.message}</Text>
-        </SectionMessage>
-      )}
-
-      {/* 1b. Challenged Evidence banner (T5.1) */}
-      {status === 'Challenged' && challengedInfo && (
-        <SectionMessage
-          appearance="warning"
-          title="Verification challenged — re-check evidence"
-        >
-          <Text>
-            Previous evidence ({challengedInfo.latestEvidenceTitle}) verified this control on{' '}
-            <Strong>{challengedInfo.latestVerifiedAt}</Strong>, but{' '}
-            <Strong>{challengedInfo.recurrences.map((r) => r.key).join(', ')}</Strong> recurred
-            afterward. Attach new passing verification evidence covering the new failure
-            conditions.
-          </Text>
-        </SectionMessage>
-      )}
-
-      {/* 2. Hero Summary Card */}
-      <Box xcss={cardStyle}>
-        <Stack space="space.150">
-          <Inline spread="space-between" alignBlock="center" shouldWrap>
-            <Inline space="space.100" alignBlock="center" shouldWrap>
-              <Lozenge appearance={lozengeAppearance} isBold>
-                {wording}
-              </Lozenge>
-              {issue.components.map((comp) => (
-                <Tag key={comp} text={comp} color="blueLight" />
-              ))}
-              {status !== 'Verified' && (
-                <Lozenge appearance="default">Done ≠ Verified</Lozenge>
+    <Box xcss={panelRootStyle}>
+      <Stack grow="fill" space="space.150">
+        {/* 1. Verdict Card: Status -> Why -> Next Step */}
+        <Box xcss={verdictCardStyles[vm.tone] || verdictCardStyles.neutral}>
+          <Stack grow="fill" space="space.150">
+            <Inline spread="space-between" alignBlock="center" shouldWrap>
+              <Inline space="space.075" alignBlock="center" shouldWrap>
+                <Lozenge appearance={vm.lozengeAppearance} isBold>
+                  {vm.wording}
+                </Lozenge>
+                {vm.sourceBadge && <Lozenge appearance="default">{vm.sourceBadge}</Lozenge>}
+              </Inline>
+              {vm.showPrinciplePill && (
+                <Lozenge appearance="default">{EN.app.principleBadge}</Lozenge>
               )}
             </Inline>
 
-            {selectedAction && (
-              <Button
-                isDisabled={submittingEvidence || editingClass}
-                appearance={status === 'Verified' ? 'subtle' : 'primary'}
-                onClick={() => {
-                  const nextOpen = !showEvidenceForm;
-                  if (nextOpen) chooseAction(actions[0]);
-                  setShowEvidenceForm(nextOpen);
-                }}
-              >
-                {showEvidenceForm ? 'Hide evidence form' : 'Attach evidence'}
-              </Button>
-            )}
-          </Inline>
-
-          <Inline space="space.200" alignBlock="center" shouldWrap>
-            <Inline space="space.100" alignBlock="center" shouldWrap>
-              <Text>
-                <Strong>Failure class:</Strong>{' '}
-                {issue.failureClass?.name || 'Unconfirmed (awaiting human confirmation)'}
+            <Stack grow="fill" space="space.050">
+              <Text weight="bold">{vm.headline}</Text>
+              {vm.challengedInfo && (
+                <Text size="small" color="color.text.subtle">
+                  {EN.panel.challengedPriorSummary(
+                    vm.challengedInfo.latestEvidenceTitle,
+                    vm.challengedInfo.latestVerifiedAt,
+                    vm.challengedInfo.recurrences.map((r) => r.key).join(', '),
+                  )}
+                </Text>
+              )}
+              <Text size="small" color="color.text.subtle">
+                {`${vm.counts.incidents} ${vm.counts.incidents === 1 ? 'incident' : 'incidents'} · ${vm.counts.doneActions} done ${vm.counts.doneActions === 1 ? 'action' : 'actions'} · ${vm.counts.docs} ${vm.counts.docs === 1 ? 'doc' : 'docs'}`}
               </Text>
-              {confirmationState === 'confirmed' && (
+            </Stack>
+
+            {vm.controlProgress.visible && (
+              <Stack space="space.050">
+                <Inline spread="space-between" alignBlock="center">
+                  <Text size="small" weight="semibold">
+                    {EN.panel.controlCoverageLabel}
+                  </Text>
+                  <Text size="small" color="color.text.subtle">
+                    {EN.panel.controlCoverageSummary(
+                      vm.controlProgress.verified,
+                      vm.controlProgress.required,
+                    )}
+                  </Text>
+                </Inline>
+                <ProgressBar
+                  appearance={
+                    vm.controlProgress.verified === vm.controlProgress.required
+                      ? 'success'
+                      : 'default'
+                  }
+                  ariaLabel={EN.panel.controlCoverageSummary(
+                    vm.controlProgress.verified,
+                    vm.controlProgress.required,
+                  )}
+                  value={vm.controlProgress.ratio}
+                />
+              </Stack>
+            )}
+
+            {/* Raised Next-Step Action Box (single primary CTA) */}
+            <Box xcss={raisedBoxStyle}>
+              <Stack grow="fill" space="space.100">
+                <Text size="small" weight="bold" color="color.text.subtle">
+                  {vm.nextStep.title}
+                </Text>
+                <Text size="small">{vm.nextStep.body}</Text>
+                <Inline spread="space-between" alignBlock="center" shouldWrap>
+                  <Inline space="space.075" alignBlock="center" shouldWrap>
+                    {!vm.showInlineClassification && (
+                      <Button
+                        appearance={vm.status === 'Verified' ? 'default' : 'primary'}
+                        isDisabled={isSyncLocked && vm.nextStepKey === 'addEvidence'}
+                        onClick={handlePrimaryCta}
+                      >
+                        {vm.nextStep.primaryCtaLabel}
+                      </Button>
+                    )}
+                    {vm.nextStepKey === 'reviewRecurrence' && vm.canOpenEvidenceModal && (
+                      <Button
+                        appearance="subtle"
+                        isDisabled={isSyncLocked}
+                        onClick={() => openAddEvidenceModal({ replacement: true })}
+                      >
+                        {EN.scenarios.reviewRecurrence.secondaryCta}
+                      </Button>
+                    )}
+                  </Inline>
+                  {vm.nextStep.issueUrl && vm.nextStep.issueKey && (
+                    <LinkButton href={vm.nextStep.issueUrl} target="_blank" appearance="subtle">
+                      {EN.app.openInJira(vm.nextStep.issueKey)}
+                    </LinkButton>
+                  )}
+                </Inline>
+              </Stack>
+            </Box>
+          </Stack>
+        </Box>
+
+        {/* 2. Action Feedback / Pending-Sync Refresh Banner */}
+        {actionBanner && (
+          <SectionMessage appearance={actionBanner.appearance} title={actionBanner.title}>
+            <Stack space="space.100">
+              {actionBanner.message && <Text>{actionBanner.message}</Text>}
+              {(actionBanner.showRefresh || actionBanner.showReplacementCta) && (
+                <Inline space="space.100" shouldWrap>
+                  {actionBanner.showRefresh && (
+                    <LoadingButton
+                      appearance="primary"
+                      isLoading={refreshing}
+                      onClick={refreshPendingSync}
+                    >
+                      {EN.app.refreshPanel}
+                    </LoadingButton>
+                  )}
+                  {actionBanner.showReplacementCta && vm.canOpenEvidenceModal && !isSyncLocked && (
+                    <Button
+                      appearance="primary"
+                      onClick={() =>
+                        openAddEvidenceModal({
+                          replacement: true,
+                          actionKey: replacementActionKey,
+                        })
+                      }
+                    >
+                      {EN.panel.addReplacementBtn}
+                    </Button>
+                  )}
+                </Inline>
+              )}
+            </Stack>
+          </SectionMessage>
+        )}
+
+        {/* 3. Recurrence Comparison Card (P2-01 for Challenged) */}
+        {showRecurrenceReview && vm.challengedInfo && (
+          <Box xcss={surfaceCardStyle}>
+            <Stack grow="fill" space="space.100">
+              <Inline spread="space-between" alignBlock="center" shouldWrap>
+                <Heading size="xsmall" as="h4">
+                  {EN.panel.recurrenceReviewTitle}
+                </Heading>
                 <Button
                   appearance="subtle"
-                  isDisabled={submittingEvidence}
-                  onClick={() => {
-                    setShowEvidenceForm(false);
-                    chooseAction(null);
-                    setEditingClass((v) => !v);
-                    setClassActionError('');
-                  }}
+                  spacing="compact"
+                  onClick={() => setShowRecurrenceReview(false)}
                 >
-                  {editingClass ? 'Cancel' : 'Change / Undo'}
+                  {EN.app.close}
+                </Button>
+              </Inline>
+
+              <Box xcss={sunkenBoxStyle}>
+                <Stack space="space.050">
+                  <Text size="small" weight="semibold" color="color.text.subtle">
+                    {EN.panel.recurrencePriorLabel}
+                  </Text>
+                  {vm.challengedInfo.latestEvidenceUrl ? (
+                    <Link href={vm.challengedInfo.latestEvidenceUrl} openNewTab>
+                      {vm.challengedInfo.latestEvidenceTitle}
+                    </Link>
+                  ) : (
+                    <Text size="small" weight="semibold">
+                      {vm.challengedInfo.latestEvidenceTitle}
+                    </Text>
+                  )}
+                  <Text size="small" color="color.text.subtle">
+                    Verified on {vm.challengedInfo.latestVerifiedAt}
+                  </Text>
+                </Stack>
+              </Box>
+
+              <Box xcss={sunkenBoxStyle}>
+                <Stack space="space.050">
+                  <Text size="small" weight="semibold" color="color.text.subtle">
+                    {EN.panel.recurrenceNewLabel}
+                  </Text>
+                  {vm.challengedInfo.recurrences.map((rec) => (
+                    <Inline key={rec.key} space="space.075" alignBlock="center" shouldWrap>
+                      <Lozenge appearance="removed">{rec.key}</Lozenge>
+                      {rec.priority && <Badge>{rec.priority}</Badge>}
+                      <Text size="small">
+                        {rec.summary || 'Recurrence'} ({rec.occurredAt || '—'})
+                      </Text>
+                    </Inline>
+                  ))}
+                </Stack>
+              </Box>
+
+              {vm.canOpenEvidenceModal && !isSyncLocked && (
+                <Inline space="space.100" shouldWrap>
+                  <Button
+                    appearance="primary"
+                    onClick={() => openAddEvidenceModal({ replacement: true })}
+                  >
+                    {EN.panel.addReplacementBtn}
+                  </Button>
+                  <Button appearance="subtle" onClick={() => setOpenHistorySection(true)}>
+                    {EN.scenarios.viewEvidence.primaryCta}
+                  </Button>
+                </Inline>
+              )}
+            </Stack>
+          </Box>
+        )}
+
+        {/* 4. Inline Classification when Unconfirmed */}
+        {vm.showInlineClassification && (
+          <ClassificationSection
+            issueKey={issue.key}
+            confirmationState={confirmationState}
+            suggestedClasses={suggestedClasses}
+            onUpdated={handleClassUpdated}
+          />
+        )}
+
+        {/* 5. Supporting Reasons */}
+        {vm.supportingReasons.length > 0 && (
+          <Box xcss={surfaceCardStyle}>
+            <Stack grow="fill" space="space.075">
+              <Heading size="xsmall" as="h4">
+                {EN.panel.whyHeading}
+              </Heading>
+              {vm.supportingReasons.map((reason, idx) => (
+                <Text key={idx} size="small">
+                  • {reason}
+                </Text>
+              ))}
+            </Stack>
+          </Box>
+        )}
+
+        {/* 6. Compact Single-Column Learning Timeline */}
+        <Box xcss={surfaceCardStyle}>
+          <Stack grow="fill" space="space.100">
+            <Inline spread="space-between" alignBlock="center">
+              <Heading size="xsmall" as="h4">
+                {EN.panel.timelineHeading}
+              </Heading>
+              <Badge>{filteredTimeline.length}</Badge>
+            </Inline>
+
+            {timelineFilter !== 'all' && (
+              <Inline spread="space-between" alignBlock="center" shouldWrap>
+                <Lozenge appearance="inprogress">
+                  {timelineFilter === 'incident'
+                    ? EN.panel.timelineFilterIncidents
+                    : EN.panel.timelineFilterActions}
+                </Lozenge>
+                <Button
+                  appearance="subtle"
+                  spacing="compact"
+                  onClick={() => setTimelineFilter('all')}
+                >
+                  {EN.panel.timelineFilterReset}
+                </Button>
+              </Inline>
+            )}
+
+            {filteredTimeline.length === 0 ? (
+              <Text size="small" color="color.text.subtle">
+                {timelineFilter === 'all'
+                  ? EN.panel.timelineEmpty
+                  : EN.panel.timelineEmptyFiltered}
+              </Text>
+            ) : (
+              <Stack grow="fill" space="space.075">
+                {visibleTimeline.map((item) => (
+                  <Box key={item.key} xcss={timelineItemStyle}>
+                    <Stack grow="fill" space="space.050">
+                      <Inline spread="space-between" alignBlock="center" shouldWrap>
+                        <Inline space="space.075" alignBlock="center" shouldWrap>
+                          <Lozenge appearance={item.badgeAppearance}>{item.badgeLabel}</Lozenge>
+                          <Text size="small" color="color.text.subtle">
+                            {item.date}
+                          </Text>
+                        </Inline>
+                        {item.statusLabel && (
+                          <Lozenge appearance={item.statusAppearance}>{item.statusLabel}</Lozenge>
+                        )}
+                      </Inline>
+                      {item.url && !item.isRestricted ? (
+                        <Link href={item.url} openNewTab>
+                          {item.title}
+                        </Link>
+                      ) : (
+                        <Text size="small" weight={item.isRestricted ? 'regular' : 'medium'}>
+                          {item.title}
+                        </Text>
+                      )}
+                      {item.note && (
+                        <Text size="small" color="color.text.subtle">
+                          {item.note}
+                        </Text>
+                      )}
+                    </Stack>
+                  </Box>
+                ))}
+
+                {filteredTimeline.length > 6 && (
+                  <Button
+                    appearance="subtle"
+                    onClick={() => setShowAllTimeline((prev) => !prev)}
+                  >
+                    {showAllTimeline
+                      ? EN.panel.timelineCollapse
+                      : EN.panel.timelineShowAll(filteredTimeline.length)}
+                  </Button>
+                )}
+              </Stack>
+            )}
+          </Stack>
+        </Box>
+
+        {/* 7a. Disclosure: Failure class & control */}
+        {!vm.showInlineClassification && (
+          <Box xcss={disclosureBoxStyle}>
+            <Stack grow="fill" space="space.100">
+              <Inline spread="space-between" alignBlock="center" shouldWrap>
+                <Button
+                  appearance="subtle"
+                  spacing="compact"
+                  onClick={() => setOpenClassSection((prev) => !prev)}
+                >
+                  {`${openClassSection ? '▾' : '▸'} ${EN.panel.classSectionTitle}`}
+                </Button>
+                <Text size="small" color="color.text.subtle">
+                  {issue.failureClass?.name || EN.panel.unconfirmedClassText}
+                </Text>
+              </Inline>
+
+              {openClassSection && (
+                <Stack grow="fill" space="space.100">
+                  <Inline space="space.100" alignBlock="center" shouldWrap>
+                    <Text size="small" weight="semibold">
+                      {EN.panel.failureClassLabel}:
+                    </Text>
+                    <Text size="small">
+                      {issue.failureClass?.name || EN.panel.unconfirmedClassText}
+                    </Text>
+                    {(issue.components || []).map((comp) => (
+                      <Tag key={comp} text={comp} color="blueLight" />
+                    ))}
+                  </Inline>
+
+                  {panelData.ruleEvaluation?.expectedControlId && (
+                    <Inline space="space.075" alignBlock="center" shouldWrap>
+                      <Text size="small" weight="semibold">
+                        {EN.panel.expectedControlLabel}:
+                      </Text>
+                      <Code>{panelData.ruleEvaluation.expectedControlId}</Code>
+                    </Inline>
+                  )}
+
+                  {!editingClass ? (
+                    <Inline>
+                      <Button appearance="default" onClick={() => setEditingClass(true)}>
+                        {EN.panel.changeOrUndo}
+                      </Button>
+                    </Inline>
+                  ) : (
+                    <ClassificationSection
+                      issueKey={issue.key}
+                      confirmationState={confirmationState}
+                      suggestedClasses={suggestedClasses}
+                      onUpdated={handleClassUpdated}
+                      onCancelEdit={() => setEditingClass(false)}
+                    />
+                  )}
+                </Stack>
+              )}
+            </Stack>
+          </Box>
+        )}
+
+        {/* 7b. Disclosure: Immutable Evidence History & Revocation */}
+        <Box xcss={disclosureBoxStyle}>
+          <Stack grow="fill" space="space.100">
+            <Inline spread="space-between" alignBlock="center" shouldWrap>
+              <Button
+                appearance="subtle"
+                spacing="compact"
+                onClick={() => setOpenHistorySection((prev) => !prev)}
+              >
+                {`${openHistorySection ? '▾' : '▸'} ${EN.panel.historySectionTitle(
+                  vm.auditHistory.length,
+                )}`}
+              </Button>
+              {vm.canOpenEvidenceModal && !isSyncLocked && (
+                <Button
+                  appearance="subtle"
+                  spacing="compact"
+                  onClick={() => openAddEvidenceModal({ replacement: false })}
+                >
+                  {EN.scenarios.addEvidence.primaryCta}
                 </Button>
               )}
             </Inline>
-            {expectedControlId && (
-              <Inline space="space.050" alignBlock="center">
-                <Text>
-                  <Strong>Control:</Strong>
-                </Text>
-                <Code>{expectedControlId}</Code>
-              </Inline>
-            )}
-          </Inline>
 
-          <Inline space="space.100" shouldWrap>
-            <KpiTile label="Incidents" value={counts?.incidents ?? 0} />
-            <KpiTile label="Done actions" value={counts?.doneActions ?? 0} />
-            <KpiTile label="Verified controls" value={counts.verifiedControls + '/' + counts.requiredControls} />
-            <KpiTile
-              label="Confluence docs"
-              value={(counts?.postmortems ?? 0) + (counts?.runbooks ?? 0)}
-            />
-          </Inline>
-        </Stack>
-      </Box>
-
-      {/* 3. Human Confirmation / Change & Undo card */}
-      {(confirmationState === 'unconfirmed' || editingClass) && (() => {
-        const sameComponentSuggestions = (suggestedClasses || []).filter((c) => c.sameComponent);
-        const dropdownOptions = (suggestedClasses || []).map((c) => ({
-          label: `${c.name} (${c.sampleKeys.length} ${c.sampleKeys.length === 1 ? 'issue' : 'issues'})`,
-          value: c.classId,
-          name: c.name,
-        }));
-        const typedSlug = slugifyClassName(customClassName);
-        const matchedExisting = typedSlug
-          ? (suggestedClasses || []).find((c) => c.classId === typedSlug)
-          : null;
-
-        return (
-          <SectionMessage
-            appearance="information"
-            title={
-              confirmationState === 'confirmed'
-                ? 'Change or undo failure class'
-                : 'Confirm failure class'
-            }
-          >
-            <Stack space="space.100">
-              {classActionError && (
-                <SectionMessage appearance="error" title="Action failed">
-                  <Text>{classActionError}</Text>
-                </SectionMessage>
-              )}
-
-              {sameComponentSuggestions.map((cls) => (
-                <Inline
-                  key={cls.classId}
-                  spread="space-between"
-                  alignBlock="center"
-                  shouldWrap
-                >
-                  <Text>
-                    <Strong>{cls.name}</Strong> · same component ({cls.sampleKeys.join(', ')})
+            {openHistorySection && (
+              <Stack grow="fill" space="space.100">
+                {vm.auditHistory.length === 0 ? (
+                  <Text size="small" color="color.text.subtle">
+                    {EN.panel.historyEmpty}
                   </Text>
-                  <LoadingButton
-                    appearance="primary"
-                    isLoading={confirming}
-                    onClick={() => handleConfirmClass(cls.classId, cls.name)}
-                  >
-                    Confirm class
-                  </LoadingButton>
-                </Inline>
-              ))}
-
-              {dropdownOptions.length > 0 ? (
-                <Stack space="space.075">
-                  <Label labelFor="existing-class-select">
-                    Existing failure classes in this project
-                  </Label>
-                  <Select
-                    id="existing-class-select"
-                    placeholder="Select an existing failure class..."
-                    options={dropdownOptions}
-                    value={selectedClassOption}
-                    onChange={(opt) => setSelectedClassOption(opt)}
-                  />
-                  <Inline space="space.100" alignBlock="center" shouldWrap>
-                    <LoadingButton
-                      appearance={sameComponentSuggestions.length > 0 ? 'default' : 'primary'}
-                      isLoading={confirming}
-                      isDisabled={!selectedClassOption}
-                      onClick={() =>
-                        handleConfirmClass(
-                          selectedClassOption.value,
-                          selectedClassOption.name,
-                        )
-                      }
-                    >
-                      Confirm selected
-                    </LoadingButton>
-                  </Inline>
-                </Stack>
-              ) : (
-                <Text>No prior failure class found in this project yet.</Text>
-              )}
-
-              <Inline space="space.100" alignBlock="center" shouldWrap>
-                {!showCustomClass ? (
-                  <Button appearance="subtle" onClick={() => setShowCustomClass(true)}>
-                    + Create new failure class
-                  </Button>
                 ) : (
-                  <Stack space="space.050">
-                    <Inline space="space.100" alignBlock="center" shouldWrap>
-                      <Textfield
-                        name="customClassName"
-                        placeholder="Enter failure class name..."
-                        value={customClassName}
-                        onChange={(e) => setCustomClassName(e.target.value)}
-                      />
-                      <LoadingButton
-                        appearance="primary"
-                        isLoading={confirming}
-                        isDisabled={!typedSlug}
-                        onClick={() =>
-                          handleConfirmClass(
-                            matchedExisting ? matchedExisting.classId : '',
-                            matchedExisting ? matchedExisting.name : customClassName,
-                          )
-                        }
-                      >
-                        {matchedExisting ? 'Use existing' : 'Confirm new'}
-                      </LoadingButton>
-                      <Button
-                        appearance="subtle"
-                        onClick={() => {
-                          setShowCustomClass(false);
-                          setCustomClassName('');
-                        }}
-                      >
-                        Cancel
-                      </Button>
-                    </Inline>
-                    <HelperMessage>
-                      {matchedExisting
-                        ? `Matches existing class "${matchedExisting.name}" — will link to it instead of creating a duplicate.`
-                        : 'Choose from existing classes above when possible to avoid duplicates.'}
-                    </HelperMessage>
-                  </Stack>
-                )}
+                  vm.auditHistory.map((entry) => (
+                    <Box
+                      key={entry.key}
+                      xcss={entry.revocation ? auditEntryRevokedStyle : auditEntryActiveStyle}
+                    >
+                      <Stack space="space.075">
+                        <Inline spread="space-between" alignBlock="center" shouldWrap>
+                          <Inline space="space.075" alignBlock="center" shouldWrap>
+                            <Lozenge appearance={entry.resultAppearance}>
+                              {entry.revocation ? EN.panel.historyRevokedBadge : entry.result}
+                            </Lozenge>
+                            <Lozenge appearance="default">{entry.sourceLabel}</Lozenge>
+                          </Inline>
+                          {entry.canRevoke && !isSyncLocked && (
+                            <Button appearance="subtle" onClick={() => setRevokeTarget(entry)}>
+                              {EN.panel.revokeBtn}
+                            </Button>
+                          )}
+                        </Inline>
 
-                {confirmationState === 'confirmed' && (
-                  <LoadingButton
-                    appearance="danger"
-                    isLoading={confirming}
-                    onClick={handleClearClass}
-                  >
-                    Undo classification
-                  </LoadingButton>
-                )}
-              </Inline>
-            </Stack>
-          </SectionMessage>
-        );
-      })()}
+                        {entry.url ? (
+                          <Link href={entry.url} openNewTab>
+                            {entry.title}
+                          </Link>
+                        ) : (
+                          <Text weight="semibold">{entry.title}</Text>
+                        )}
 
-      {/* 4. Tabbed Details: Overview | Timeline */}
-      <Tabs id="learning-debt-tabs">
-        <TabList>
-          <Tab>Overview</Tab>
-          <Tab>
-            Timeline <Badge>{timeline.length}</Badge>
-          </Tab>
-        </TabList>
+                        <Inline space="space.075" alignBlock="center" shouldWrap>
+                          {entry.actionKey && <Code>{entry.actionKey}</Code>}
+                          {entry.controlId && <Code>{entry.controlId}</Code>}
+                          {entry.runId && (
+                            <Text size="small" color="color.text.subtle">
+                              {EN.panel.historyRunIdLabel}: {entry.runId}
+                            </Text>
+                          )}
+                        </Inline>
 
-        <TabPanel>
-          <Box paddingBlockStart="space.150">
-            <Stack space="space.150">
-              {evidenceFeedback && (
-                <SectionMessage
-                  appearance={evidenceFeedback.appearance}
-                  title={evidenceFeedback.title}
-                >
-                  <Text>{evidenceFeedback.message}</Text>
-                </SectionMessage>
-              )}
-
-              {showEvidenceForm && selectedAction && (
-                <Box xcss={surfaceCardStyle}>
-                  <Stack space="space.100">
-                    <Heading as="h5">
-                      Attach verification evidence to {selectedAction.value}
-                    </Heading>
-
-                    <Stack space="space.050">
-                      <Label labelFor="ev-action">Corrective action</Label>
-                      <Select
-                        id="ev-action"
-                        options={actions}
-                        value={selectedAction}
-                        isDisabled={submittingEvidence || actions.length === 1}
-                        isClearable={false}
-                        onChange={option => {
-                          const next = actions.find(action => action.value === option?.value);
-                          if (next && next.value !== evActionKey) chooseAction(next);
-                        }}
-                      />
-                    </Stack>
-                    <Stack space="space.050">
-                      <Label labelFor="ev-run">Test run ID</Label>
-                      <Textfield
-                        id="ev-run"
-                        placeholder="e.g. payment-service/88"
-                        value={evRunId}
-                        onChange={e => setEvRunId(e.target.value)}
-                      />
-                    </Stack>
-                    <Stack space="space.050">
-                      <Label labelFor="ev-title">Evidence title</Label>
-                      <Textfield
-                        id="ev-title"
-                        placeholder="e.g. Fault Injection #88 — Stripe 10s latency (PASS)"
-                        value={evTitle}
-                        onChange={(e) => setEvTitle(e.target.value)}
-                      />
-                    </Stack>
-
-                    <Stack space="space.050">
-                      <Label labelFor="ev-url">Evidence URL</Label>
-                      <Textfield
-                        id="ev-url"
-                        placeholder="https://ci.example.com/fault-injection/88"
-                        value={evUrl}
-                        onChange={(e) => setEvUrl(e.target.value)}
-                      />
-                    </Stack>
-
-                    <Stack space="space.050">
-                      <Label labelFor="ev-time">Test execution time (ISO 8601 with time zone)</Label>
-                      <Textfield
-                        id="ev-time"
-                        placeholder="2026-12-11T13:45:00+07:00"
-                        value={evExecutedAt}
-                        onChange={(e) => setEvExecutedAt(e.target.value)}
-                      />
-                    </Stack>
-
-                    <Stack space="space.050">
-                      <Label labelFor="ev-control">Control ID</Label>
-                      <Textfield
-                        id="ev-control"
-                        placeholder={expectedControlId || 'e.g. stripe-circuit-breaker'}
-                        value={evControlId}
-                        onChange={(e) => setEvControlId(e.target.value)}
-                      />
-                      {expectedControlId && (
-                        <HelperMessage>
-                          Expected control for this action: {expectedControlId}
-                        </HelperMessage>
-                      )}
-                    </Stack>
-
-                    <Inline space="space.150" shouldWrap>
-                      <Stack space="space.050">
-                        <Label labelFor="ev-result">Result</Label>
-                        <Select
-                          id="ev-result"
-                          options={RESULT_OPTIONS}
-                          value={evResult}
-                          onChange={(opt) => setEvResult(opt)}
-                        />
-                      </Stack>
-
-                      <Stack space="space.050">
-                        <Label labelFor="ev-reviewer">Reviewer</Label>
-                        <Textfield
-                          id="ev-reviewer"
-                          placeholder="e.g. Engineering Lead"
-                          value={evReviewer}
-                          onChange={(e) => setEvReviewer(e.target.value)}
-                        />
-                      </Stack>
-                    </Inline>
-
-                    <Inline space="space.100">
-                      <LoadingButton
-                        appearance="primary"
-                        isLoading={submittingEvidence}
-                        onClick={handleSubmitEvidence}
-                      >
-                        Attach evidence
-                      </LoadingButton>
-                      <Button appearance="subtle" isDisabled={submittingEvidence} onClick={() => { setShowEvidenceForm(false); chooseAction(null); }}>
-                        Cancel
-                      </Button>
-                    </Inline>
-                  </Stack>
-                </Box>
-              )}
-
-              {reasons.length > 0 && (
-                <Box xcss={surfaceCardStyle}>
-                  <Stack space="space.075">
-                    <Heading as="h5">Why this status</Heading>
-                    {reasons.map((reason, idx) => (
-                      <Text key={idx}>• {reason}</Text>
-                    ))}
-                  </Stack>
-                </Box>
-              )}
-
-              {acceptedEvidence.length > 0 && (
-                <Box xcss={surfaceCardStyle}>
-                  <Stack space="space.075">
-                    <Heading as="h5">Accepted verification evidence</Heading>
-                    {acceptedEvidence.map((ev, idx) => (
-                      <Inline key={idx} space="space.100" alignBlock="center" shouldWrap>
-                        <Lozenge appearance="success">{ev.result}</Lozenge>
-                        <Link href={ev.url} openNewTab>
-                          {ev.title}
-                        </Link>
-                        <Code>{ev.controlId}</Code>
-                        <Text>
-                          {ev.runId ? 'Run ID: ' + ev.runId + ' · ' : ''}Reviewer: {ev.reviewer} · Run: {ev.executedAt ?? ev.verifiedAt ?? ev.recordedAt} · Recorded: {ev.recordedAt}
+                        <Text size="small" color="color.text.subtle">
+                          {EN.panel.historyExecutedLabel}: {entry.executedDisplay} ·{' '}
+                          {EN.panel.historyRecordedLabel}: {entry.confirmedDisplay}
                         </Text>
-                      </Inline>
-                    ))}
-                  </Stack>
-                </Box>
-              )}
 
-              {reasons.length === 0 && acceptedEvidence.length === 0 && !showEvidenceForm && (
-                <Box xcss={surfaceCardStyle}>
-                  <Text>No open learning gaps recorded yet.</Text>
-                </Box>
-              )}
-            </Stack>
-          </Box>
-        </TabPanel>
+                        <Inline space="space.150" alignBlock="center" shouldWrap>
+                          <Text size="small">
+                            {EN.panel.historyReviewerLabel}: {entry.reviewer}
+                          </Text>
+                          <Inline space="space.050" alignBlock="center">
+                            <Text size="small" color="color.text.subtle">
+                              {EN.panel.historyActorLabel}:
+                            </Text>
+                            <ActorDisplay accountId={entry.confirmedBy} />
+                          </Inline>
+                        </Inline>
 
-        <TabPanel>
-          <Box paddingBlockStart="space.150">
-            <DynamicTable
-              head={TIMELINE_HEAD}
-              rows={timelineRows}
-              emptyView={<Text>No timeline records found.</Text>}
-            />
-          </Box>
-        </TabPanel>
-      </Tabs>
-    </Stack>
+                        {entry.revocation && (
+                          <SectionMessage
+                            appearance="warning"
+                            title={`${EN.panel.historyRevokedBadge} · ${entry.revocation.atDisplay}`}
+                          >
+                            <Stack space="space.050">
+                              <Text size="small">
+                                {EN.panel.historyRevokedReasonLabel}: {entry.revocation.reason}
+                              </Text>
+                              <Inline space="space.050" alignBlock="center">
+                                <Text size="small" color="color.text.subtle">
+                                  {EN.panel.historyRevokedByLabel}:
+                                </Text>
+                                <ActorDisplay accountId={entry.revocation.by} />
+                              </Inline>
+                            </Stack>
+                          </SectionMessage>
+                        )}
+                      </Stack>
+                    </Box>
+                  ))
+                )}
+              </Stack>
+            )}
+          </Stack>
+        </Box>
+
+        {/* 7c. Disclosure: Rovo Assistant (Optional secondary workflow) */}
+        <Box xcss={disclosureBoxStyle}>
+          <Stack grow="fill" space="space.075">
+            <Inline spread="space-between" alignBlock="center" shouldWrap>
+              <Button
+                appearance="subtle"
+                spacing="compact"
+                onClick={() => setOpenRovoSection((prev) => !prev)}
+              >
+                {`${openRovoSection ? '▾' : '▸'} ${EN.panel.rovoSectionTitle}`}
+              </Button>
+              <Text size="small" color="color.text.subtle">
+                Optional Jira Chat helper
+              </Text>
+            </Inline>
+
+            {openRovoSection && (
+              <Stack space="space.075">
+                <Text size="small" color="color.text.subtle">
+                  {EN.panel.rovoSectionHint}
+                </Text>
+                <Code>{EN.panel.rovoPromptTimeline(issue.key)}</Code>
+                <Code>{EN.panel.rovoPromptRunbook(issue.key)}</Code>
+              </Stack>
+            )}
+          </Stack>
+        </Box>
+      </Stack>
+
+      {/* Modals */}
+      <EvidenceModal
+        isOpen={evidenceModalOpen}
+        isReplacement={evidenceIsReplacement}
+        classId={issue.failureClass?.classId}
+        actions={vm.evidenceActions}
+        preferredActionKey={modalPreferredActionKey}
+        jiraTimeZone={jiraTimeZone}
+        contextLoaded={contextLoaded}
+        onClose={() => setEvidenceModalOpen(false)}
+        onSaved={handleEvidenceSaved}
+      />
+
+      <RevokeEvidenceModal
+        isOpen={Boolean(revokeTarget)}
+        classId={issue.failureClass?.classId}
+        record={revokeTarget}
+        onClose={() => setRevokeTarget(null)}
+        onRevoked={handleEvidenceRevoked}
+      />
+    </Box>
   );
 };
 
