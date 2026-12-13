@@ -142,46 +142,107 @@ test('BUG-03: repeated or missing cursor and HTTP errors never return partial KP
   assert.equal((await loadLearningContext('OPS-1', site)).status, 'insufficient_access');
 });
 
-test('T14: cold confirmed Stripe panel uses at most 20 data calls with the clean seed', async t => {
+for (const mode of ['panel', 'sparse', 'rovo']) {
+  test('T14: cold Stripe context with ' + mode + ' page data', async t => {
+    const rows = seedIssues();
+    rows[5].properties['ldd.failureClass'] = rows[0].properties['ldd.failureClass'];
+    mockJira(t, rows, () => Response.json({ issues: rows }));
+    const request = globalThis.projectJira;
+    let jira = 0;
+    let confluence = 0;
+    globalThis.projectJira = (path, options) => {
+      jira++;
+      if (path.includes('?fields=')) {
+        assert.match(path, /properties=ldd.failureClass,ldd.seed,ldd.evidence/);
+      }
+      if (path.endsWith('/OPS-3/remotelink')) {
+        return Response.json([{ object: { url: site + '/wiki/pages/1', title: PAGES[0].title } }]);
+      }
+      return request(path, options);
+    };
+    const bodies = [];
+    const metadata = (id) => ({
+      id, title: PAGES[Number(id) - 1].title, spaceId: '1',
+      version: { createdAt: '2026-01-01' }, _links: { webui: '/pages/' + id },
+    });
+    let active = 0;
+    let peak = 0;
+    globalThis.projectPage = async path => {
+      peak = Math.max(peak, ++active);
+      await new Promise(resolve => setImmediate(resolve));
+      active--;
+      if (path.includes('body-format')) bodies.push(path);
+      confluence++;
+      if (path.includes('/spaces/')) {
+        return Response.json({ results: PAGES.map((_, i) => mode === 'sparse' ? { id: String(i + 1) } : metadata(String(i + 1))) });
+      }
+      const id = path.split('/')[5].split('?')[0];
+      const page = PAGES[Number(id) - 1];
+      if (path.includes('/properties')) {
+        return Response.json({ results: [{ value: { docType: page.docType, failureClassId: page.classId } }] });
+      }
+      return Response.json({ ...metadata(id), body: { storage: { value: '<p>Excerpt</p>' } } });
+    };
+    t.after(() => { delete globalThis.projectPage; });
+    const ctx = await loadLearningContext('OPS-6', site, mode === 'rovo' ? undefined : { includeBody: false });
+    if (mode === 'rovo') {
+      assert.equal(bodies.length, PAGES.length);
+      assert.equal(ctx.pages[0].excerpt, 'Excerpt');
+    } else {
+      assert.deepEqual(bodies, []);
+      assert.ok(peak > 1 && peak <= 5);
+      assert.ok(ctx.pages.every(page => page.url && page.updatedAt));
+    }
+    const result = evaluateLearningStatus({
+      target: ctx.target, relatedIssues: ctx.confirmedRelated, pages: ctx.pages,
+    });
+    t.diagnostic('Cold context calls: Jira ' + jira + ', Confluence ' + confluence + ', total ' + (jira + confluence));
+    assert.equal(result.status, 'Applied');
+    assert.equal(ctx.suggestedClasses.length, 4);
+    assert.equal(result.counts.incidents, 5);
+    assert.equal(result.counts.doneActions, 1);
+    assert.equal(result.counts.postmortems, 1);
+    assert.equal(result.counts.runbooks, 1);
+    assert.ok(jira + confluence <= (mode === 'panel' ? 16 : 20));
+  });
+}
+
+test('Panel overlaps search and links, deduplicates restricted pages and preserves viewer scope', async t => {
   const rows = seedIssues();
   rows[5].properties['ldd.failureClass'] = rows[0].properties['ldd.failureClass'];
-  mockJira(t, rows, () => Response.json({ issues: rows }));
-  const request = globalThis.projectJira;
-  let jira = 0;
-  let confluence = 0;
+  const links = Promise.withResolvers();
+  const search = Promise.withResolvers();
+  const calls = [];
+  mockJira(t, rows, () => {
+    calls.push('search');
+    return search.promise;
+  });
+  const jira = globalThis.projectJira;
+  const link = () => Response.json([{ object: { url: site + '/wiki/pages/1' } }]);
   globalThis.projectJira = (path, options) => {
-    jira++;
-    if (path.includes('?fields=')) {
-      assert.match(path, /properties=ldd.failureClass,ldd.seed,ldd.evidence/);
+    if (path.endsWith('/OPS-6/remotelink')) {
+      calls.push('links');
+      return links.promise;
     }
-    if (path.endsWith('/OPS-3/remotelink')) {
-      return Response.json([{ object: { url: site + '/wiki/pages/1', title: PAGES[0].title } }]);
-    }
-    return request(path, options);
+    if (path.endsWith('/OPS-3/remotelink')) return link();
+    return jira(path, options);
   };
   globalThis.projectPage = path => {
-    confluence++;
-    if (path.includes('/spaces/')) {
-      return Response.json({ results: PAGES.map((_, i) => ({ id: String(i + 1) })) });
-    }
-    const id = path.split('/')[5].split('?')[0];
-    const page = PAGES[Number(id) - 1];
-    if (path.includes('/properties')) {
-      return Response.json({ results: [{ value: { docType: page.docType, failureClassId: page.classId } }] });
-    }
-    return Response.json({ id, title: page.title, spaceId: '1' });
+    calls.push(path);
+    if (path.includes('/properties')) return new Response(null, { status: 500 });
+    return new Response(null, { status: 403 });
   };
   t.after(() => { delete globalThis.projectPage; });
-  const ctx = await loadLearningContext('OPS-6', site);
-  const result = evaluateLearningStatus({
-    target: ctx.target, relatedIssues: ctx.confirmedRelated, pages: ctx.pages,
-  });
-  t.diagnostic('Cold panel calls: Jira ' + jira + ', Confluence ' + confluence + ', total ' + (jira + confluence));
-  assert.equal(result.status, 'Applied');
-  assert.equal(ctx.suggestedClasses.length, 4);
-  assert.equal(result.counts.incidents, 5);
-  assert.equal(result.counts.doneActions, 1);
-  assert.equal(result.counts.postmortems, 1);
-  assert.equal(result.counts.runbooks, 1);
-  assert.ok(jira + confluence <= 20);
+  const pending = loadLearningContext('OPS-6', site, { includeBody: false });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls, ['links', 'search']);
+  links.resolve(link());
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(calls.includes('/wiki/api/v2/pages/1'));
+  search.resolve(Response.json({ issues: rows }));
+  const ctx = await pending;
+  assert.equal(calls.filter(path => path === '/wiki/api/v2/pages/1').length, 1);
+  assert.equal(ctx.pages.length, 1);
+  assert.equal(ctx.pages[0].status, 'insufficient_access');
+  assert.equal(ctx.pages[0].url, null);
 });

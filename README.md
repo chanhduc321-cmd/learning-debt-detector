@@ -137,3 +137,26 @@ Evidence remains in the Jira issue property and is read and written as the user.
 Run `npm ci` and `npm test`. The simulated T14 check counts API requests for
 a cold Stripe panel and checks dashboard counts with 1,000 issues. T15 uses
 mock Jira and KVS transports to exercise simultaneous panel and Rovo writes.
+
+### Issue panel performance
+
+The panel starts the ticket and remote-link reads together. Project search can
+run while the target's linked pages load. Each invocation shares one promise
+per Confluence page ID and limits page and property reads to five at a time.
+The panel uses page metadata and `ldd.meta`. Rovo still requests page bodies
+for excerpts. All product reads run as the viewer.
+
+Run `node --test tests/project-search.test.mjs` to reproduce the T14 request
+counts with mocked transports. These are product API calls for the confirmed
+Stripe fixture, excluding Forge storage and bridge traffic.
+
+| Scenario | Jira | Confluence | Total |
+| --- | ---: | ---: | ---: |
+| Panel with complete space listing | 9 | 7 | 16 |
+| Panel with IDs only, fetching missing page details | 9 | 11 | 20 |
+| Rovo with page excerpts | 9 | 11 | 20 |
+
+The `[panel:getPanelData]` log reports resolver `totalMs` and individual
+stages. Some stages overlap. `linkedPagesWaitMs` measures only the remaining
+wait after prefetch. Measure click-to-result time separately in Jira to include
+Forge startup, bridge traffic and rendering.

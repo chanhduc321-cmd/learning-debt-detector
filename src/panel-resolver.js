@@ -31,8 +31,8 @@ import {
 const resolver = new Resolver();
 
 /** Loads and formats the complete view model for the Issue Panel. */
-async function buildPanelViewModel(issueKey, siteUrl = null) {
-  const ctx = await loadLearningContext(issueKey, siteUrl);
+async function buildPanelViewModel(issueKey, siteUrl = null, timings = {}) {
+  const ctx = await loadLearningContext(issueKey, siteUrl, { includeBody: false, timings });
   if (ctx.status !== 'ok') {
     return {
       status: ctx.status,
@@ -43,6 +43,7 @@ async function buildPanelViewModel(issueKey, siteUrl = null) {
 
   const { target, confirmedRelated, pages, suggestedClasses } = ctx;
 
+  const start = Date.now();
   const ruleEvaluation = evaluateLearningStatus({
     target,
     relatedIssues: confirmedRelated,
@@ -55,6 +56,7 @@ async function buildPanelViewModel(issueKey, siteUrl = null) {
     pages,
   });
 
+  timings.rulesAndTimelineMs = Date.now() - start;
   return {
     status: 'ok',
     issue: {
@@ -81,8 +83,13 @@ async function buildPanelViewModel(issueKey, siteUrl = null) {
 resolver.define('getPanelData', async (req) => {
   const issueKey = req.context?.extension?.issue?.key;
   const siteUrl = req.context?.siteUrl || null;
-  console.log(`[panel:getPanelData] issueKey=${issueKey}`);
-  return buildPanelViewModel(issueKey, siteUrl);
+  const start = Date.now();
+  const timings = {};
+  try {
+    return await buildPanelViewModel(issueKey, siteUrl, timings);
+  } finally {
+    console.log('[panel:getPanelData]', JSON.stringify({ ...timings, totalMs: Date.now() - start }));
+  }
 });
 
 resolver.define('confirmClass', async (req) => {

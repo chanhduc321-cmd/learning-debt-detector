@@ -301,7 +301,6 @@ function normalizeJiraIssue({
   failureClass,
   seedMeta,
   evidence,
-  remoteLinks = [],
   siteOrigin: explicitOrigin = null,
 }) {
   const siteOrigin = explicitOrigin || extractOrigin(issue.self);
@@ -332,21 +331,44 @@ function normalizeJiraIssue({
     linkedKeys: (f.issuelinks || [])
       .map((l) => l.outwardIssue?.key || l.inwardIssue?.key)
       .filter(Boolean),
-    remoteLinks: remoteLinks
-      .map((r) => ({
-        title: r.object?.title || 'Remote link',
-        url: r.object?.url || null,
-        pageId: extractConfluencePageId(r.object?.url),
-      }))
-      .filter((r) => r.url),
+    remoteLinks: [],
   };
 }
 
+function normalizeRemoteLinks(remoteLinks) {
+  return remoteLinks
+    .map((r) => ({
+      title: r.object?.title || 'Remote link',
+      url: r.object?.url || null,
+      pageId: extractConfluencePageId(r.object?.url),
+    }))
+    .filter((r) => r.url);
+}
+
+// Start links alongside the issue GET. A failed link read must remain visible
+// to the rules even when the rest of the ticket was read successfully.
+async function readRemoteLinks(issueKey) {
+  return readJsonAsUser('jira', route`/rest/api/3/issue/${issueKey}/remotelink`)
+    .catch(() => ({ status: 'read_error' }));
+}
+
+async function attachRemoteLinks(issue, pending) {
+  const result = await pending;
+  if (result.status === 'read_error') {
+    (issue.propertyReadErrors ??= []).push({ propKey: 'remotelink', httpStatus: 0 });
+  } else if (result.status === 'insufficient_access') {
+    (issue.propertyAccessDenied ??= []).push({ propKey: 'remotelink', httpStatus: result.httpStatus });
+  } else if (Array.isArray(result.data)) {
+    issue.remoteLinks = normalizeRemoteLinks(result.data);
+  }
+  return issue;
+}
+
 /**
- * Fetches one Jira issue plus its app properties (`ldd.failureClass`,
- * `ldd.seed`, `ldd.evidence`) and its remote links.
+ * Fetch fields and app properties independently of remote links so the
+ * project search can start as soon as the target issue is available.
  */
-async function fetchIssueBundle(issueKey, explicitSiteOrigin = null, indexedIssue = null) {
+async function fetchIssueData(issueKey, explicitSiteOrigin, indexedIssue = null) {
   const fields = 'summary,status,priority,components,labels,issuetype,issuelinks,description,project,created';
   let issueRes;
   try {
@@ -371,15 +393,11 @@ async function fetchIssueBundle(issueKey, explicitSiteOrigin = null, indexedIssu
   const property = key => issue.properties
     ? { status: 'ok', value: unwrapJiraProperty(issue.properties[key]) }
     : readIssuePropertyResult(issueKey, key);
-  const [failureClassRes, seedMetaRes, evidenceRes, remoteLinksRes] = await Promise.all([
+  const [failureClassRes, seedMetaRes, evidenceRes] = await Promise.all([
     property('ldd.failureClass'),
     property('ldd.seed'),
     // Only incidents are reused from JQL. Their evidence is never counted.
     indexedIssue ? { status: 'not_found' } : property('ldd.evidence'),
-    readJsonAsUser('jira', route`/rest/api/3/issue/${issueKey}/remotelink`).catch((err) => ({
-      status: 'read_error',
-      error: err?.message || 'Could not load remote links',
-    })),
   ]);
 
   const propertyReadErrors = [];
@@ -395,23 +413,11 @@ async function fetchIssueBundle(issueKey, explicitSiteOrigin = null, indexedIssu
       propertyAccessDenied.push({ propKey, httpStatus: propRes.httpStatus });
     }
   }
-  if (remoteLinksRes.status === 'read_error') {
-    propertyReadErrors.push({ propKey: 'remotelink', httpStatus: 0 });
-  } else if (remoteLinksRes.status === 'insufficient_access') {
-    propertyAccessDenied.push({ propKey: 'remotelink', httpStatus: remoteLinksRes.httpStatus });
-  }
-
-  const remoteLinks =
-    remoteLinksRes.status === 'ok' && Array.isArray(remoteLinksRes.data)
-      ? remoteLinksRes.data
-      : [];
-
   const normalized = normalizeJiraIssue({
     issue,
     failureClass: failureClassRes.status === 'ok' ? failureClassRes.value : null,
     seedMeta: seedMetaRes.status === 'ok' ? seedMetaRes.value : null,
     evidence: evidenceRes.status === 'ok' ? evidenceRes.value : null,
-    remoteLinks,
     siteOrigin: explicitSiteOrigin,
   });
 
@@ -422,6 +428,12 @@ async function fetchIssueBundle(issueKey, explicitSiteOrigin = null, indexedIssu
     normalized.propertyAccessDenied = propertyAccessDenied;
   }
   return normalized;
+}
+
+async function fetchIssueBundle(issueKey, siteOrigin, indexedIssue) {
+  const links = readRemoteLinks(issueKey);
+  const issue = await fetchIssueData(issueKey, siteOrigin, indexedIssue);
+  return issue.status === 'ok' ? attachRemoteLinks(issue, links) : issue;
 }
 
 /** Build the same project catalog for the issue panel and Rovo. */
@@ -455,17 +467,60 @@ export function classifyConfluenceDocType(title, meta) {
   return 'unknown';
 }
 
+// Per invocation only. Each queued job is one HTTP request, so concurrent
+// property reads also count toward the five-request ceiling.
+function createPanelPageLoader(siteOrigin) {
+  const pending = new Map();
+  const queue = [];
+  let active = 0;
+  function pump() {
+    while (active < 5 && queue.length) {
+      const { path, resolve, reject } = queue.shift();
+      active++;
+      readJsonAsUser('confluence', path).then(resolve, reject).finally(() => {
+        active--;
+        pump();
+      });
+    }
+  }
+  function read(path) {
+    return new Promise((resolve, reject) => {
+      queue.push({ path, resolve, reject });
+      pump();
+    });
+  }
+  return (ref, listedPage = null) => {
+    const id = String(ref.pageId);
+    if (!pending.has(id)) {
+      const page = fetchConfluencePage(id, ref.title, ref.url, siteOrigin, { read, listedPage });
+      // A prefetched page may fail before the Jira search finishes. The
+      // consumer still awaits the original promise and sees the failure.
+      page.catch(() => {});
+      pending.set(id, page);
+    }
+    return pending.get(id);
+  };
+}
+
 /**
  * Fetches a Confluence page and its `ldd.meta` property as the current user.
  * Returns `{ status: 'insufficient_access' }` if the viewer lacks permission.
  */
-async function fetchConfluencePage(pageId, fallbackTitle, fallbackUrl, siteOrigin) {
+async function fetchConfluencePage(pageId, fallbackTitle, fallbackUrl, siteOrigin, panel = null) {
+  const propertiesPath = route`/wiki/api/v2/pages/${pageId}/properties?key=ldd.meta`;
+  const properties = panel?.read(propertiesPath);
+  // Ignore speculative property errors only if the page itself is unavailable.
+  properties?.catch(() => {});
+  const listed = panel?.listedPage;
   let pageRes;
   try {
-    pageRes = await readJsonAsUser(
-      'confluence',
-      route`/wiki/api/v2/pages/${pageId}?body-format=storage`,
-    );
+    if (listed?.title && listed.spaceId && listed.version?.createdAt && listed._links?.webui) {
+      pageRes = { status: 'ok', data: listed };
+    } else if (panel) {
+      pageRes = await panel.read(route`/wiki/api/v2/pages/${pageId}`);
+    } else {
+      pageRes = await readJsonAsUser('confluence', route`/wiki/api/v2/pages/${pageId}?body-format=storage`);
+    }
   } catch (err) {
     return {
       status: 'read_error',
@@ -485,10 +540,7 @@ async function fetchConfluencePage(pageId, fallbackTitle, fallbackUrl, siteOrigi
   }
 
   const page = pageRes.data;
-  const propsRes = await readJsonAsUser(
-    'confluence',
-    route`/wiki/api/v2/pages/${pageId}/properties?key=ldd.meta`,
-  );
+  const propsRes = await (properties ?? readJsonAsUser('confluence', propertiesPath));
   const meta =
     propsRes.status === 'ok' ? propsRes.data?.results?.[0]?.value || null : null;
 
@@ -509,7 +561,7 @@ async function fetchConfluencePage(pageId, fallbackTitle, fallbackUrl, siteOrigi
  * Lists pages in a Confluence space so unlinked runbooks (like RB-01) for the
  * same failure class are included in the learning context.
  */
-async function findExtraPagesInSpace(spaceId, alreadyFetchedIds, targetClassId, siteOrigin) {
+async function findExtraPagesInSpace(spaceId, alreadyFetchedIds, targetClassId, siteOrigin, panelPage = null) {
   if (!spaceId) return [];
   const listRes = await readJsonAsUser(
     'confluence',
@@ -521,7 +573,9 @@ async function findExtraPagesInSpace(spaceId, alreadyFetchedIds, targetClassId, 
     (p) => !alreadyFetchedIds.has(String(p.id)),
   );
   const fetched = await Promise.all(
-    candidates.map((p) => fetchConfluencePage(String(p.id), p.title, null, siteOrigin)),
+    candidates.map((p) => panelPage
+      ? panelPage({ pageId: p.id, title: p.title, url: null }, p)
+      : fetchConfluencePage(String(p.id), p.title, null, siteOrigin)),
   );
 
   return fetched.filter(
@@ -539,13 +593,23 @@ async function findExtraPagesInSpace(spaceId, alreadyFetchedIds, targetClassId, 
  * Loads the complete Jira + Confluence learning context for an issue key
  * using the current viewer's permissions.
  */
-export async function loadLearningContext(issueKey, siteUrl = null) {
+export async function loadLearningContext(issueKey, siteUrl = null, { includeBody = true, timings = {} } = {}) {
+  async function measure(stage, work) {
+    const start = Date.now();
+    try {
+      return await work();
+    } finally {
+      timings[stage] = Date.now() - start;
+    }
+  }
   const normalizedKey = String(issueKey || '').trim().toUpperCase();
   if (!normalizedKey) {
     return { status: 'error', message: 'Missing required issueKey (for example INC-6).' };
   }
 
-  const target = await fetchIssueBundle(normalizedKey, extractOrigin(siteUrl));
+  const links = measure('targetLinksMs', () => readRemoteLinks(normalizedKey));
+  const target = await measure('ticketMs', () =>
+    fetchIssueData(normalizedKey, extractOrigin(siteUrl)));
   if (target.status === 'insufficient_access') {
     return {
       status: 'insufficient_access',
@@ -568,11 +632,21 @@ export async function loadLearningContext(issueKey, siteUrl = null) {
     if (target.siteOrigin) target.url = target.siteOrigin + '/browse/' + target.key;
   }
 
-  const search = target.projectKey
-    ? await searchLearningIssues(target.projectKey, target.failureClass
+  const panelPage = includeBody ? null : createPanelPageLoader(target.siteOrigin);
+  // Start linked pages as soon as the target links arrive, independently
+  // of JQL pagination. Resolve the final page order from the link pool below.
+  const targetReady = attachRemoteLinks(target, links).then(() => {
+    if (panelPage) {
+      for (const ref of target.remoteLinks) {
+        if (ref.pageId) panelPage(ref);
+      }
+    }
+  });
+  const search = await measure('searchMs', () => target.projectKey
+    ? searchLearningIssues(target.projectKey, target.failureClass
         ? ['status', 'priority', 'created', 'project']
         : [])
-    : { status: 'ok', issues: [] };
+    : { status: 'ok', issues: [] });
   if (search.status !== 'ok') return search;
   const projectIndex = buildProjectFailureIndex(search.issues, target.key);
   const targetClassId = target.failureClass?.classId || null;
@@ -597,9 +671,10 @@ export async function loadLearningContext(issueKey, siteUrl = null) {
         indexedByKey.set(issue.key, issue);
       }
     }
-    const fetchedRelated = await Promise.all(
-      relatedKeys.map(k => fetchIssueBundle(k, target.siteOrigin, indexedByKey.get(k))),
-    );
+    const fetchedRelated = await measure('relatedMs', () => Promise.all(
+      relatedKeys.filter(k => k !== target.key).map(k =>
+        fetchIssueBundle(k, target.siteOrigin, indexedByKey.get(k))),
+    ));
     confirmedRelated = fetchedRelated.filter(
       (i) =>
         i.status === 'insufficient_access' ||
@@ -616,6 +691,7 @@ export async function loadLearningContext(issueKey, siteUrl = null) {
   // Only follow Confluence links from the target and confirmed/linked issues.
   // Never pull Confluence pages from unconfirmed candidate issues into the
   // target's own status evaluation.
+  await targetReady;
   const linkPool = [target, ...confirmedRelated].filter((i) => i.status === 'ok');
   const pageRefs = new Map();
   for (const issue of linkPool) {
@@ -626,21 +702,22 @@ export async function loadLearningContext(issueKey, siteUrl = null) {
     }
   }
 
-  const linkedPages = await Promise.all(
-    [...pageRefs.values()].map((ref) =>
-      fetchConfluencePage(ref.pageId, ref.title, ref.url, target.siteOrigin),
-    ),
-  );
+  const linkedPages = await measure('linkedPagesWaitMs', () => Promise.all(
+    [...pageRefs.values()].map((ref) => panelPage
+      ? panelPage(ref)
+      : fetchConfluencePage(ref.pageId, ref.title, ref.url, target.siteOrigin)),
+  ));
 
   const firstSpaceId = linkedPages.find((p) => p.spaceId)?.spaceId;
   const inferredClassId =
     targetClassId || suggestedClasses.find((c) => c.sameComponent)?.classId || null;
-  const extraPages = await findExtraPagesInSpace(
+  const extraPages = await measure('extraPagesMs', () => findExtraPagesInSpace(
     firstSpaceId,
     new Set(pageRefs.keys()),
     inferredClassId,
     target.siteOrigin,
-  );
+    panelPage,
+  ));
 
   const pages = [...linkedPages, ...extraPages];
 

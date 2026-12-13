@@ -4,6 +4,12 @@
 
 ## Panel
 
+### Tải dữ liệu trong ticket
+
+Panel gọi `getPanelData` khi khởi tạo. Backend đọc ticket và remote links song song, dùng lại kết quả cho các liên kết trùng trong cùng một lần tải. Frontend nhận một model hoàn chỉnh. Chỉ hiển thị kết luận sau khi resolver trả về. Giữ luồng chờ đồng bộ sau khi ghi hoặc thu hồi evidence. Xem [cách đo T14](./README.md#issue-panel-performance).
+
+### Dữ liệu và thao tác
+
 - `getPanelData` giữ model cũ, thêm `nextStep` và `evidenceHistory[]`. Nếu status ngoài cùng khác ok, chỉ dùng message và trạng thái truy cập. Mẫu `multiAction`, `restricted`, `partial` minh họa ba trường hợp truy vấn trả được model.
 - `nextStep` dùng các mã confirmClass, reviewIncidents, reviewActions, reviewRecurrence, addEvidence, viewEvidence, reviewAccess, retry. Agy ánh xạ sang nhãn EN. Giữ khả năng chọn action khác qua `evidenceActions[].value`.
 - Gọi `getEditPermission` không payload khi cần xác nhận hoặc đổi lớp. Với gắn và thu hồi, truyền `{actionKey}` đúng ticket đang chọn. Khi đổi ticket bỏ kết quả cũ. Chỉ bật nếu `allowed === true` và thao tác hợp lệ. Mẫu editable và denied. Mã reason gồm editRequired, invalidIssue, retry. Đây là kiểm tra theo nhu cầu, tránh gọi cho từng dòng bảng. Jira vẫn kiểm tra quyền ghi theo tài khoản hiện tại. Tham khảo [Jira mypermissions](https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-permissions/#api-rest-api-3-mypermissions-get).
