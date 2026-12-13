@@ -19,7 +19,7 @@
  * -----------------------------------------------------------------------------
  */
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import ForgeReconciler, {
   Badge,
   Box,
@@ -100,7 +100,7 @@ const App = () => {
   }, []);
 
   const jiraTimeZone = productContext?.timezone || bridgeTimezone || null;
-  const contextLoaded = Boolean(productContext) || bridgeContextChecked;
+  const contextLoaded = Boolean(productContext?.timezone) || bridgeContextChecked;
   const displayTimeZone = resolveDisplayTimeZone(jiraTimeZone).timeZone;
 
   const [panelData, setPanelData] = useState(null);
@@ -125,12 +125,29 @@ const App = () => {
   const [revokeTarget, setRevokeTarget] = useState(null);
   const [actionBanner, setActionBanner] = useState(null);
   const [pendingWrite, setPendingWrite] = useState(null);
+  const pendingWriteRef = useRef(null);
+  pendingWriteRef.current = pendingWrite;
 
   const loadPanel = useCallback(async () => {
     setLoading(true);
     setLoadError('');
     try {
       const res = await invoke('getPanelData');
+      const activePending = pendingWriteRef.current;
+      if (activePending && !isPendingWriteSynchronized(activePending, res)) {
+        setPanelData(res);
+        setActionBanner({
+          appearance: 'warning',
+          title:
+            activePending.type === 'revoke'
+              ? EN.panel.revokeRefreshRequiredTitle
+              : EN.panel.saveRefreshRequiredTitle,
+          message: `${EN.panel.syncStillStaleBody} ${EN.panel.syncPendingNotice}`,
+          showRefresh: true,
+          showReplacementCta: false,
+        });
+        return;
+      }
       setPanelData(res);
       setPendingWrite(null);
     } catch (err) {
@@ -205,6 +222,11 @@ const App = () => {
     }
   }, [pendingWrite, refreshing]);
 
+  const handleRefreshAction = useCallback(() => {
+    if (pendingWriteRef.current) return refreshPendingSync();
+    return loadPanel();
+  }, [loadPanel, refreshPendingSync]);
+
   useEffect(() => {
     loadPanel();
   }, [loadPanel]);
@@ -228,7 +250,7 @@ const App = () => {
           description={loadError}
           width="narrow"
           primaryAction={
-            <Button appearance="primary" onClick={loadPanel}>
+            <Button appearance="primary" onClick={handleRefreshAction}>
               {EN.app.retry}
             </Button>
           }
@@ -249,7 +271,7 @@ const App = () => {
           <Stack space="space.100">
             <Text>{vm.message}</Text>
             <Inline>
-              <Button appearance="default" onClick={loadPanel}>
+              <Button appearance="default" onClick={handleRefreshAction}>
                 {EN.app.refreshPanel}
               </Button>
             </Inline>
@@ -302,7 +324,7 @@ const App = () => {
         break;
       case 'reviewAccess':
       case 'retry':
-        loadPanel();
+        handleRefreshAction();
         break;
       case 'confirmClass':
         setEditingClass(true);

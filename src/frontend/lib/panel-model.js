@@ -235,7 +235,9 @@ export function isPendingWriteSynchronized(pendingWrite, panelData) {
       if (!ev || ev.revocation) return false;
       const evActionKey = ev.actionKey || pendingWrite.actionKey;
       if (evActionKey !== pendingWrite.actionKey) return false;
-      if (pendingWrite.evidenceId && ev.evidenceId === pendingWrite.evidenceId) return true;
+      if (pendingWrite.evidenceId) {
+        return ev.evidenceId === pendingWrite.evidenceId;
+      }
       if (pendingWrite.runId && ev.runId === pendingWrite.runId) return true;
       if (pendingUrl && normalizeRunUrl(ev.url) === pendingUrl) return true;
       return false;
@@ -303,12 +305,8 @@ export function derivePanelViewModel(panelData, { timeZone = null } = {}) {
   let supportingReasons;
   if (isDegraded) {
     const degradedReasons = reasons.filter(isDegradedReason);
-    const otherReasons = reasons.filter((r) => !isDegradedReason(r));
     headline = degradedReasons[0] || scenarioCopy.headline;
-    supportingReasons = [
-      ...degradedReasons.slice(degradedReasons[0] === headline ? 1 : 0),
-      ...otherReasons,
-    ];
+    supportingReasons = degradedReasons.slice(degradedReasons[0] === headline ? 1 : 0);
   } else {
     headline =
       evaluation.actionClosureWarning?.message || reasons[0] || scenarioCopy.headline;

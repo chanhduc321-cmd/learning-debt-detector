@@ -657,6 +657,239 @@ test('P0-03, P1-01, P1-02, P1-03, P1-04, P1-06, P2-01, P2-02 UI interaction: Iss
   rapidRenderer.unmount();
 });
 
+test('Round-2 regression interactions: P1-04 Repro B (read_error -> stale), P1-03 retry button, P1-06 late profile, Dashboard B-before-A race', async () => {
+  // 1. P1-04 Repro B: Revoke -> refreshRequired -> Refresh returns read_error -> Refresh panel -> stale ok snapshot -> STILL locked!
+  const basePanel = structuredClone(CODEX_SAMPLES.multiAction);
+  basePanel.evidenceHistory = [
+    {
+      actionKey: 'PAY-2',
+      evidenceId: 'ev-1',
+      controlId: 'retry',
+      title: 'Run 1',
+      runId: 'run-1',
+      url: 'https://ci.example.com/1',
+      executedAt: '2026-12-10T01:00:00Z',
+      result: 'PASS',
+      reviewer: 'Lead',
+      confirmedBy: 'acct-1',
+      confirmedAt: '2026-12-10T01:05:00Z',
+      source: 'manual',
+      revocation: null,
+      canRevoke: true,
+    },
+  ];
+  let refreshStep = 0;
+  let revokeWrites = 0;
+  const reproBRenderer = await mountEntry('issue-panel.jsx', {
+    invoke: async (name) => {
+      if (name === 'getPanelData') {
+        if (revokeWrites === 0) return basePanel;
+        refreshStep += 1;
+        if (refreshStep === 1) return { status: 'read_error', message: 'Temporary Jira error' };
+        if (refreshStep === 2) return basePanel; // Stale snapshot after read_error!
+        const synced = structuredClone(basePanel);
+        synced.evidenceHistory[0].revocation = { reason: 'Old stub', by: 'acct-1', at: '2026-12-13T10:00:00Z' };
+        synced.evidenceHistory[0].canRevoke = false;
+        return synced;
+      }
+      if (name === 'getEditPermission') return { allowed: true, reason: null };
+      if (name === 'revokeEvidence') {
+        revokeWrites += 1;
+        return { accepted: true, refreshRequired: true, data: null };
+      }
+      return {};
+    },
+  });
+
+  await act(async () => {
+    findButton(reproBRenderer.toJSON(), 'Evidence history').props.onClick();
+    await flush();
+  });
+  await act(async () => {
+    findButton(reproBRenderer.toJSON(), 'Revoke').props.onClick();
+    await flush();
+  });
+  await act(async () => {
+    findAll(reproBRenderer.toJSON(), (n) => n.type === 'ui-TextArea')[0].props.onChange({
+      target: { value: 'Old stub' },
+    });
+    await flush();
+  });
+  await act(async () => {
+    findButton(reproBRenderer.toJSON(), 'Revoke evidence').props.onClick();
+    await flush();
+  });
+  assert.equal(revokeWrites, 1);
+
+  // Refresh #1 returns { status: 'read_error' }
+  await act(async () => {
+    findButton(reproBRenderer.toJSON(), 'Refresh panel').props.onClick();
+    await flush();
+  });
+  assert.match(collectText(reproBRenderer.toJSON()), /Temporary Jira error/);
+
+  // Refresh #2 from error screen returns stale `ok` snapshot -> MUST remain locked!
+  await act(async () => {
+    findButton(reproBRenderer.toJSON(), 'Refresh panel').props.onClick();
+    await flush();
+  });
+  assert.equal(findButton(reproBRenderer.toJSON(), 'Add evidence').props.isDisabled, true);
+  assert.equal(findButton(reproBRenderer.toJSON(), 'Revoke'), undefined);
+  assert.match(collectText(reproBRenderer.toJSON()), /Refresh required/);
+
+  // Refresh #3 returns synced revocation -> unlocks!
+  await act(async () => {
+    findButton(reproBRenderer.toJSON(), 'Refresh panel').props.onClick();
+    await flush();
+  });
+  assert.ok(findButton(reproBRenderer.toJSON(), 'Add replacement evidence'));
+  reproBRenderer.unmount();
+
+  // 2. P1-03 retry reason -> renders Retry permission check button and keeps submit locked
+  let permTry = 0;
+  const retryPermRenderer = await mountEntry('issue-panel.jsx', {
+    invoke: async (name) => {
+      if (name === 'getPanelData') return CODEX_SAMPLES.multiAction;
+      if (name === 'getEditPermission') {
+        permTry += 1;
+        return permTry === 1 ? { allowed: false, reason: 'retry' } : { allowed: true, reason: null };
+      }
+      return {};
+    },
+  });
+  await act(async () => {
+    findButton(retryPermRenderer.toJSON(), 'Add evidence').props.onClick();
+    await flush();
+  });
+  assert.equal(findButton(retryPermRenderer.toJSON(), 'Attach evidence').props.isDisabled, true);
+  const retryBtn = findButton(retryPermRenderer.toJSON(), 'Retry permission check');
+  assert.ok(retryBtn);
+  await act(async () => {
+    retryBtn.props.onClick();
+    await flush();
+  });
+  assert.equal(findButton(retryPermRenderer.toJSON(), 'Attach evidence').props.isDisabled, false);
+  retryPermRenderer.unmount();
+
+  // 3. P1-06 late Jira profile: waits for bridge before offering device TZ; once device TZ is confirmed,
+  //    late-arriving Jira TZ does NOT silently shift preview or submitted payload.
+  let resolveBridgeCtx;
+  let submittedPayload = null;
+  const lateTzRenderer = await mountEntry('issue-panel.jsx', {
+    productContext: {}, // object present without timezone!
+    getContext: () => new Promise((r) => { resolveBridgeCtx = r; }),
+    invoke: async (name, payload) => {
+      if (name === 'getPanelData') return CODEX_SAMPLES.multiAction;
+      if (name === 'getEditPermission') return { allowed: true, reason: null };
+      if (name === 'submitEvidence') {
+        submittedPayload = payload;
+        return { accepted: true, record: { evidenceId: 'ev-tz', runId: payload.runId }, verdict: { status: 'Verified', wording: 'Verified' }, data: CODEX_SAMPLES.multiAction };
+      }
+      return {};
+    },
+  });
+  await act(async () => {
+    findButton(lateTzRenderer.toJSON(), 'Add evidence').props.onClick();
+    await flush();
+  });
+  // While bridge is pending, device TZ checkbox must NOT appear
+  assert.equal(findAll(lateTzRenderer.toJSON(), (n) => n.type === 'ui-Checkbox').length, 0);
+  assert.match(collectText(lateTzRenderer.toJSON()), /Loading your Jira profile timezone/);
+
+  // Resolve bridge without timezone -> device TZ checkbox appears
+  await act(async () => {
+    resolveBridgeCtx({});
+    await flush();
+  });
+  const tzCheckbox = findAll(lateTzRenderer.toJSON(), (n) => n.type === 'ui-Checkbox')[0];
+  assert.ok(tzCheckbox);
+
+  // Fill fields and confirm device timezone (system Intl TZ)
+  await act(async () => {
+    tzCheckbox.props.onChange({ target: { checked: true } });
+    findAll(lateTzRenderer.toJSON(), (n) => n.type === 'ui-Textfield' && n.props.id === 'ev-url')[0].props.onChange({ target: { value: 'https://ci.example.com/1' } });
+    findAll(lateTzRenderer.toJSON(), (n) => n.type === 'ui-Textfield' && n.props.id === 'ev-run')[0].props.onChange({ target: { value: 'run-tz-1' } });
+    findAll(lateTzRenderer.toJSON(), (n) => n.type === 'ui-Textfield' && n.props.id === 'ev-title')[0].props.onChange({ target: { value: 'TZ check' } });
+    findAll(lateTzRenderer.toJSON(), (n) => n.type === 'ui-DatePicker')[0].props.onChange('2026-01-01');
+    findAll(lateTzRenderer.toJSON(), (n) => n.type === 'ui-Textfield' && n.props.id === 'ev-time')[0].props.onChange({ target: { value: '10:00' } });
+    findAll(lateTzRenderer.toJSON(), (n) => n.type === 'ui-RadioGroup')[0].props.onChange({ target: { value: 'PASS' } });
+    findAll(lateTzRenderer.toJSON(), (n) => n.type === 'ui-Textfield' && n.props.id === 'ev-reviewer')[0].props.onChange({ target: { value: 'Lead' } });
+    await flush();
+  });
+  const previewBeforeLateJira = collectText(lateTzRenderer.toJSON()).match(/Will submit as ISO 8601: (\S+)/)?.[1];
+  assert.ok(previewBeforeLateJira);
+
+  // Late Jira profile arrives with Pacific/Honolulu (-10:00) -> confirmed device TZ must NOT shift!
+  globalThis.__forgeMockState.productContext = { timezone: 'Pacific/Honolulu' };
+  await act(async () => {
+    const rootEl = globalThis.__forgeMockState.capturedRoot;
+    lateTzRenderer.update(
+      React.createElement(React.StrictMode, null, React.cloneElement(rootEl.props.children, { __tick: 1 })),
+    );
+    await flush();
+  });
+  const previewAfterLateJira = collectText(lateTzRenderer.toJSON()).match(/Will submit as ISO 8601: (\S+)/)?.[1];
+  assert.equal(previewAfterLateJira, previewBeforeLateJira);
+
+  await act(async () => {
+    findButton(lateTzRenderer.toJSON(), 'Attach evidence').props.onClick();
+    await flush();
+  });
+  assert.equal(submittedPayload.executedAt, previewBeforeLateJira);
+  lateTzRenderer.unmount();
+
+  // 4. Dashboard stale response race (B resolves before A)
+  let resolveDashA;
+  let resolveDashB;
+  let resolveDashBridge;
+  let dashCall = 0;
+  const dashRaceRenderer = await mountEntry('project-dashboard.jsx', {
+    productContext: null,
+    getContext: () => new Promise((r) => { resolveDashBridge = r; }),
+    invoke: (name) => {
+      if (name === 'getDashboardData') {
+        dashCall += 1;
+        if (dashCall === 1) return new Promise((r) => { resolveDashA = r; });
+        return new Promise((r) => { resolveDashB = r; });
+      }
+      return {};
+    },
+  });
+
+  // Bridge returns Asia/Ho_Chi_Minh -> fires Request B while A is still pending
+  await act(async () => {
+    resolveDashBridge({ timezone: 'Asia/Ho_Chi_Minh' });
+    await flush();
+  });
+
+  // Resolve B FIRST with fresh data
+  await act(async () => {
+    resolveDashB({
+      status: 'ok',
+      projectKey: 'PAY',
+      classes: [{ classId: 'b', name: 'Class B Fresh', status: 'Applied', wording: 'Applied', counts: {}, actions: [], needsAttention: true }],
+      unconfirmedIncidents: [],
+    });
+    await flush();
+  });
+  assert.match(collectText(dashRaceRenderer.toJSON()), /Class B Fresh/);
+
+  // Resolve A AFTER B with stale data -> MUST be ignored!
+  await act(async () => {
+    resolveDashA({
+      status: 'ok',
+      projectKey: 'PAY',
+      classes: [{ classId: 'a', name: 'Class A Stale', status: 'Applied', wording: 'Applied', counts: {}, actions: [], needsAttention: true }],
+      unconfirmedIncidents: [],
+    });
+    await flush();
+  });
+  const finalDashText = collectText(dashRaceRenderer.toJSON());
+  assert.match(finalDashText, /Class B Fresh/);
+  assert.doesNotMatch(finalDashText, /Class A Stale/);
+  dashRaceRenderer.unmount();
+});
+
 function FIXTURE_CHALLENGED_P2_SAMPLE() {
   return {
     status: 'ok',

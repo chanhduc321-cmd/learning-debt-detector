@@ -162,6 +162,13 @@ const App = () => {
   const prevFilteredRef = useRef([]);
   const activeFilterRef = useRef(filter);
   activeFilterRef.current = filter;
+  const loadReqIdRef = useRef(0);
+
+  useEffect(() => {
+    return () => {
+      loadReqIdRef.current += 1;
+    };
+  }, []);
 
   const updateFilter = (nextFilter) => {
     setFilter(nextFilter);
@@ -171,12 +178,14 @@ const App = () => {
 
   const loadData = useCallback(
     async ({ isManualRefresh = false } = {}) => {
+      const reqId = ++loadReqIdRef.current;
       setLoading(true);
       setError('');
       try {
         const res = await invoke('getDashboardData', {
           timeZone: jiraTimeZone || undefined,
         });
+        if (reqId !== loadReqIdRef.current) return;
         setData(res);
         setLastUpdatedLabel(formatClockTimeInZone(effectiveTz));
 
@@ -193,9 +202,12 @@ const App = () => {
           setFilterExitNames([]);
         }
       } catch (err) {
+        if (reqId !== loadReqIdRef.current) return;
         setError(err?.message || 'Failed to load project learning debt dashboard.');
       } finally {
-        setLoading(false);
+        if (reqId === loadReqIdRef.current) {
+          setLoading(false);
+        }
       }
     },
     [effectiveTz, jiraTimeZone],

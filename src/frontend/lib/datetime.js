@@ -110,17 +110,27 @@ export function resolveSubmissionTimeZone({
   confirmedDeviceTimeZone = false,
   deviceTimeZone = getRuntimeDeviceTimeZone(),
 }) {
+  const validDeviceTz = isValidTimeZone(deviceTimeZone) ? deviceTimeZone.trim() : null;
+
+  if (confirmedDeviceTimeZone === true && validDeviceTz) {
+    return {
+      ready: true,
+      timeZone: validDeviceTz,
+      source: 'confirmed_device',
+      needsConfirmation: false,
+      deviceTimeZone: validDeviceTz,
+    };
+  }
+
   if (isValidTimeZone(jiraTimeZone)) {
     return {
       ready: true,
       timeZone: jiraTimeZone.trim(),
       source: 'jira',
       needsConfirmation: false,
-      deviceTimeZone: isValidTimeZone(deviceTimeZone) ? deviceTimeZone.trim() : null,
+      deviceTimeZone: validDeviceTz,
     };
   }
-
-  const validDeviceTz = isValidTimeZone(deviceTimeZone) ? deviceTimeZone.trim() : null;
 
   if (!contextLoaded) {
     return {

@@ -171,4 +171,16 @@ test('P1-06 timezone separation: waits for slow Jira profile, requires explicit 
   });
   assert.equal(midnightJira.ok, true);
   assert.equal(midnightJira.iso, '2026-12-13T00:15:00+07:00');
+
+  // 5. Once device timezone is explicitly confirmed in open form, late-arriving Jira TZ
+  //    must NOT silently change the confirmed timezone or shift the timestamp by 7 hours.
+  const pinnedDeviceAfterLateJira = resolveSubmissionTimeZone({
+    jiraTimeZone: 'Asia/Ho_Chi_Minh',
+    contextLoaded: true,
+    confirmedDeviceTimeZone: true,
+    deviceTimeZone: 'UTC',
+  });
+  assert.equal(pinnedDeviceAfterLateJira.ready, true);
+  assert.equal(pinnedDeviceAfterLateJira.source, 'confirmed_device');
+  assert.equal(pinnedDeviceAfterLateJira.timeZone, 'UTC');
 });

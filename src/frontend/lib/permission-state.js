@@ -24,10 +24,11 @@ export function resolvePermissionResponse(response, targetKey = null) {
     };
   }
   if (response && response.allowed === false) {
+    const reason = typeof response.reason === 'string' && response.reason ? response.reason : 'editRequired';
     return {
-      status: 'denied',
+      status: reason === 'retry' ? 'error' : 'denied',
       targetKey: targetKey || null,
-      reason: typeof response.reason === 'string' && response.reason ? response.reason : 'editRequired',
+      reason,
     };
   }
   return {

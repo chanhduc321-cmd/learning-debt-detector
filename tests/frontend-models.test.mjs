@@ -180,16 +180,22 @@ test('P1-01 & P1-05 against Codex resolver samples: exact link key/URL and degra
   assert.equal(vmNoUrl.nextStep.issueKey, null);
   assert.equal(vmNoUrl.nextStep.issueUrl, null);
 
-  // P1-05: restricted & partial fixtures must NOT headline "Done without verification evidence"
+  // P1-05: restricted & partial fixtures must NOT headline or include missing-evidence reasons
   const vmRestricted = derivePanelViewModel(CODEX_SAMPLES.restricted);
   assert.equal(vmRestricted.isDegraded, true);
   assert.match(vmRestricted.headline, /permissions/i);
   assert.doesNotMatch(vmRestricted.headline, /Done without verification evidence/i);
+  assert.ok(
+    vmRestricted.supportingReasons.every((r) => !/Done without verification evidence/i.test(r)),
+  );
 
   const vmPartial = derivePanelViewModel(CODEX_SAMPLES.partial);
   assert.equal(vmPartial.isDegraded, true);
   assert.match(vmPartial.headline, /Temporary read error/i);
   assert.doesNotMatch(vmPartial.headline, /Done without verification evidence/i);
+  assert.ok(
+    vmPartial.supportingReasons.every((r) => !/Done without verification evidence/i.test(r)),
+  );
 
   // Dashboard sample from Codex + partial scope when filter is empty
   const dashRanked = rankDashboardClasses(CODEX_SAMPLES.dashboard.classes, { todayDate: '2026-12-13' });
@@ -245,6 +251,9 @@ test('P1-02, P1-03, P1-04: replacement action lock, strict permission states, an
   const denied = resolvePermissionResponse(CODEX_SAMPLES.denied, 'PAY-2');
   assert.equal(denied.status, 'denied');
   assert.equal(canPerformMutation(denied, 'PAY-2'), false);
+  const retryReason = resolvePermissionResponse({ allowed: false, reason: 'retry' }, 'PAY-2');
+  assert.equal(retryReason.status, 'error');
+  assert.equal(canPerformMutation(retryReason, 'PAY-2'), false);
   const allowed = resolvePermissionResponse(CODEX_SAMPLES.editable, 'PAY-2');
   assert.equal(canPerformMutation(allowed, 'PAY-2'), true);
   assert.equal(canPerformMutation(allowed, 'PAY-3'), false); // Rapid switch invalidates old action
@@ -258,15 +267,24 @@ test('P1-02, P1-03, P1-04: replacement action lock, strict permission states, an
     url: 'https://ci.example.com/run/99',
   };
   assert.equal(isPendingWriteSynchronized(pendingSubmit, CODEX_SAMPLES.multiAction), false);
-  const syncedSubmit = structuredClone(CODEX_SAMPLES.multiAction);
-  syncedSubmit.evidenceHistory.push({
+  // P1-04 Repro A: waiting for ev-B on PAY-2 must NOT unlock on stale ev-A sharing same runId/url
+  const staleSameRunId = structuredClone(CODEX_SAMPLES.multiAction);
+  staleSameRunId.evidenceHistory.push({
+    actionKey: 'PAY-2',
+    evidenceId: 'ev-old-A',
+    runId: 'run-99',
+    url: 'https://ci.example.com/run/99',
+    revocation: null,
+  });
+  assert.equal(isPendingWriteSynchronized(pendingSubmit, staleSameRunId), false);
+  staleSameRunId.evidenceHistory.push({
     actionKey: 'PAY-2',
     evidenceId: 'ev-new-99',
     runId: 'run-99',
     url: 'https://ci.example.com/run/99',
     revocation: null,
   });
-  assert.equal(isPendingWriteSynchronized(pendingSubmit, syncedSubmit), true);
+  assert.equal(isPendingWriteSynchronized(pendingSubmit, staleSameRunId), true);
 
   const pendingRevoke = {
     type: 'revoke',
