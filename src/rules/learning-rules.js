@@ -74,6 +74,7 @@ function evidenceTime(ev) {
 }
 
 function isEvidenceAccepted(evidence, action) {
+  if (evidence?.revocation) return false;
   const expectedControlId = action.controlId;
   if (evidence?.classId && evidence.classId !== action.failureClass?.classId) return false;
   if (!evidence || !expectedControlId || !Number.isFinite(Date.parse(evidenceTime(evidence)))) return false;
@@ -100,31 +101,31 @@ export function validateEvidenceSubmission(input, expectedControlId) {
   const reviewer = String(input?.reviewer || '').trim();
 
   if (!title) {
-    return { accepted: false, reason: 'Evidence title is required.' };
+    return { accepted: false, field: 'title', reason: 'Evidence title is required.' };
   }
   if (!/^https?:\/\/\S+$/i.test(url)) {
     return {
       accepted: false,
-      reason: 'Evidence URL must be a valid http:// or https:// link.',
+      field: 'url', reason: 'Evidence URL must be a valid http:// or https:// link.',
     };
   }
   if (!reviewer) {
     return {
       accepted: false,
-      reason: 'A reviewer name is required to verify a control.',
+      field: 'reviewer', reason: 'A reviewer name is required to verify a control.',
     };
   }
   if (result !== 'PASS') {
     return {
       accepted: false,
-      reason: `Result is ${result || 'missing'}; only PASS results verify a control.`,
+      field: 'result', reason: `Result is ${result || 'missing'}; only PASS results verify a control.`,
     };
   }
-  if (!expectedControlId) return { accepted: false, reason: 'This action has no configured control.' };
+  if (!expectedControlId) return { accepted: false, field: 'controlId', reason: 'This action has no configured control.' };
   if (controlId !== expectedControlId) {
     return {
       accepted: false,
-      reason: `Evidence targets a different control (${controlId || 'none'}), not ${expectedControlId}.`,
+      field: 'controlId', reason: `Evidence targets a different control (${controlId || 'none'}), not ${expectedControlId}.`,
     };
   }
 
@@ -134,7 +135,7 @@ export function validateEvidenceSubmission(input, expectedControlId) {
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/.test(executedAt) ||
       !Number.isFinite(time) || time > Date.now() ||
       new Date(executedAt.slice(0, 10)).toISOString().slice(0, 10) !== executedAt.slice(0, 10)) {
-    return { accepted: false, reason: 'Enter the actual test execution time with a time zone, not a future time.' };
+    return { accepted: false, field: 'executedAt', reason: 'Enter the actual test execution time with a time zone, not a future time.' };
   }
 
   return {

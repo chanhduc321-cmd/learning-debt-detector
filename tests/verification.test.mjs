@@ -31,7 +31,8 @@ const hooks = registerHooks({
   },
 });
 const { handler } = await import('../src/panel-resolver.js');
-const { linkEvidence } = await import('../src/rovo-agent.js');
+const { linkEvidence, getLearningTimeline } = await import('../src/rovo-agent.js');
+const { loadProjectDashboard } = await import('../src/services/atlassian-data.js');
 hooks.deregister();
 
 const failureClass = { classId: 'timeout' };
@@ -155,6 +156,139 @@ const input = {
 };
 const panel = payload => handler.submitEvidence({
   payload, context: { extension: { issue: { key: 'PAY-1' } }, siteUrl: 'https://demo.invalid' },
+});
+
+const revoke = payload => handler.revokeEvidence({
+  payload, context: { extension: { issue: { key: 'PAY-1' } }, siteUrl: 'https://demo.invalid' },
+});
+
+test('UX-01: resolver samples for UI development and bounded dashboard reads', async t => {
+  const { source, dest, others } = jira(t);
+  source.fields.summary = 'Payment timeout';
+  dest.fields.summary = 'Limit retries';
+  dest.fields.duedate = '2026-12-10';
+  const second = structuredClone(dest);
+  second.key = 'PAY-3';
+  second.fields.summary = 'Add circuit breaker';
+  second.fields.description = 'Control: breaker';
+  others.push(second);
+  const transport = globalThis.verificationJira;
+  const calls = [];
+  let mode = 'ok';
+  globalThis.verificationJira = (path, options) => {
+    calls.push(path);
+    if (path.includes('/mypermissions')) {
+      return Response.json({ permissions: { EDIT_ISSUES: { havePermission: mode === 'ok' } } });
+    }
+    if (mode !== 'ok' && path.endsWith('/PAY-3/remotelink')) {
+      return new Response(null, { status: mode === 'blocked' ? 403 : 503 });
+    }
+    return transport(path, options);
+  };
+  const board = () => loadProjectDashboard('PAY', 'https://demo.invalid', '2026-12-13');
+  const dashboard = await board();
+  assert.equal(calls.length, 4); // One project search plus one link read per confirmed issue.
+  assert.equal(dashboard.summaryKpis.needsAttentionCount, 1);
+  assert.equal(dashboard.classes[0].actions.length, 2);
+  const permission = () => handler.getEditPermission({ payload: { actionKey: dest.key } });
+  const samples = { dashboard, multiAction: await readPanel(), editable: await permission() };
+  assert.equal(samples.editable.allowed, true);
+  const saved = await panel(input);
+  samples.revoked = await revoke({ ...input, evidenceId: saved.record.evidenceId, reason: 'Wrong test' });
+  assert.equal(samples.revoked.data.evidenceHistory.length, 1);
+  mode = 'blocked';
+  samples.denied = await permission();
+  samples.restricted = await readPanel();
+  assert.equal(samples.restricted.nextStep, 'reviewAccess');
+  assert.equal((await board()).classes[0].nextStep, 'reviewAccess');
+  mode = 'partial';
+  samples.partial = await readPanel();
+  assert.equal(samples.partial.nextStep, 'retry');
+  assert.equal((await board()).classes[0].nextStep, 'retry');
+  if (process.env.LDD_EXPORT_UX_FIXTURE === '1') {
+    const { writeFileSync } = await import('node:fs');
+    writeFileSync(new URL('./ux-samples.json', import.meta.url), JSON.stringify(samples, null, 2) + '\n');
+  }
+});
+
+test('UX-03I: panel, dashboard and Rovo agree after rejection, revocation, replacement and recurrence', async t => {
+  const { writes, others, source } = jira(t);
+  const check = async expected => {
+    const model = await readPanel();
+    const board = await loadProjectDashboard('PAY', 'https://demo.invalid');
+    const rovo = await getLearningTimeline({ issueKey: 'PAY-1' });
+    assert.equal(model.ruleEvaluation.status, expected);
+    assert.equal(board.classes[0].status, expected);
+    assert.equal(rovo.ruleEvaluation.status, expected);
+    return model;
+  };
+  assert.equal((await panel({ ...input, controlId: 'wrong' })).field, 'controlId');
+  assert.equal(writes.length, 0);
+  const saved = await panel({ ...input, source: 'ci', revocation: {} });
+  assert.equal(saved.record.source, 'manual');
+  const [ev] = (await check('Verified')).evidenceHistory;
+  assert.equal(ev.confirmedBy, 'jira-user');
+  const request = { ...input, evidenceId: ev.evidenceId, reason: ' Wrong report ' };
+  assert.equal((await revoke({ ...request, reason: '  ' })).field, 'reason');
+  assert.equal((await revoke({ ...request, classId: 'other' })).accepted, false);
+  const result = await viewer.run('lead', () => revoke(request));
+  assert.equal(result.refreshRequired, false);
+  assert.equal(result.record.revocation.by, 'lead');
+  assert.equal(result.record.revocation.reason, 'Wrong report');
+  assert.equal((await revoke(request)).accepted, false);
+  assert.equal(writes.length, 2);
+  const removed = await check('Applied');
+  assert.equal(removed.timeline.some(e => e.kind === 'evidence'), false);
+  const replacement = await panel(input);
+  assert.notEqual(replacement.record.evidenceId, ev.evidenceId);
+  assert.equal((await check('Verified')).evidenceHistory.length, 2);
+  others.push({ ...source, key: 'PAY-9', fields: { ...source.fields, created: '2025-12-11T10:00:00Z' } });
+  await check('Challenged');
+});
+
+test('UX-03: legacy record, concurrent revoke and a second valid run', async t => {
+  const { dest, writes } = jira(t);
+  dest.properties['ldd.evidence'] = [run('retry', 'legacy', '2025-01-01T00:00:00Z')];
+  const [old] = (await readPanel()).evidenceHistory;
+  assert.equal(old.confirmedBy, null);
+  assert.equal((await panel(input)).accepted, true);
+  const request = { ...input, evidenceId: old.evidenceId, reason: 'obsolete' };
+  const results = await Promise.all([revoke(request), revoke(request)]);
+  assert.equal(results.filter(r => r.accepted).length, 1);
+  assert.equal(writes.length, 2);
+  const model = await readPanel();
+  assert.equal(model.ruleEvaluation.status, 'Verified');
+  assert.equal(model.ruleEvaluation.acceptedEvidence.length, 1);
+  assert.equal(model.evidenceHistory[0].confirmedBy, null);
+});
+
+test('UX-03: revoked write and stale refresh never invite a second write', async t => {
+  const { dest, writes } = jira(t);
+  const saved = await panel(input);
+  const before = structuredClone(dest);
+  const transport = globalThis.verificationJira;
+  globalThis.verificationJira = (path, options) => writes.length === 2 && path.includes('/PAY-2?')
+    ? Response.json(before) : transport(path, options);
+  const result = await revoke({ ...input, evidenceId: saved.record.evidenceId, reason: 'wrong run' });
+  assert.equal(result.accepted, true);
+  assert.equal(result.refreshRequired, true);
+  assert.equal(result.data, null);
+  assert.equal(writes.length, 2);
+});
+
+test('UX-02: Jira denies edits even when caller bypasses the permission UI', async t => {
+  const { writes } = jira(t);
+  const saved = await panel(input);
+  const transport = globalThis.verificationJira;
+  globalThis.verificationJira = (path, options) =>
+    path.includes('/mypermissions') || ['PUT', 'DELETE'].includes(options?.method)
+      ? new Response(null, { status: 403 }) : transport(path, options);
+  const context = { extension: { issue: { key: 'PAY-1' } } };
+  assert.equal((await handler.getEditPermission({ context })).allowed, false);
+  await assert.rejects(handler.confirmClass({ context, payload: { name: 'Sample' } }), /permission/);
+  assert.equal((await panel({ ...input, runId: 'B', url: 'https://ci.example.com/B' })).accepted, false);
+  assert.equal((await revoke({ ...input, evidenceId: saved.record.evidenceId, reason: 'wrong' })).accepted, false);
+  assert.equal(writes.length, 1);
 });
 
 for (const submit of [panel, linkEvidence]) {

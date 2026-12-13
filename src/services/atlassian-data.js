@@ -14,6 +14,8 @@
 
 import api, { route } from '@forge/api';
 import { withEvidenceLock } from './evidence-lock.js';
+import { randomUUID } from 'node:crypto';
+import { evidenceId, queueRow, compareRows } from '../rules/ux.js';
 import { learningKind, searchLearningIssues } from './project-search.js';
 import {
   evaluateLearningStatus,
@@ -318,6 +320,7 @@ function normalizeJiraIssue({
     issueStatus: f.status?.name || null,
     statusCategory: f.status?.statusCategory?.key || null,
     priority: f.priority?.name || null,
+    due: f.duedate,
     components: (f.components || []).map((c) => c.name),
     labels,
     kind,
@@ -394,6 +397,8 @@ async function fetchIssueBundle(issueKey, explicitSiteOrigin = null, indexedIssu
   }
   if (remoteLinksRes.status === 'read_error') {
     propertyReadErrors.push({ propKey: 'remotelink', httpStatus: 0 });
+  } else if (remoteLinksRes.status === 'insufficient_access') {
+    propertyAccessDenied.push({ propKey: 'remotelink', httpStatus: remoteLinksRes.httpStatus });
   }
 
   const remoteLinks =
@@ -662,6 +667,7 @@ export async function confirmFailureClass(issueKey, { classId, name, confirmedBy
 
   const payload = {
     classId: cleanId,
+    schemaVersion: 1,
     name: cleanName,
     confirmedBy: String(confirmedBy || 'user'),
     confirmedAt: new Date().toISOString().slice(0, 10),
@@ -711,7 +717,15 @@ export async function clearFailureClass(issueKey) {
  * Validates and attaches verification evidence onto a corrective-action issue
  * (`ldd.evidence`). Rejected submissions are never written to Jira.
  */
-export async function attachVerificationEvidence(actionKey, rawInput, { issueKey, classId } = {}) {
+export function attachVerificationEvidence(actionKey, rawInput, context = {}) {
+  return changeEvidence(actionKey, rawInput, context, false);
+}
+
+export function revokeVerificationEvidence(actionKey, rawInput, context = {}) {
+  return changeEvidence(actionKey, rawInput, context, true);
+}
+
+async function changeEvidence(actionKey, rawInput, { issueKey, classId }, revoke) {
   const reject = reason => ({ accepted: false, reason });
   if (!issueKey || !actionKey || typeof classId !== 'string' || !classId.trim()) return reject('Select a confirmed failure class and action.');
 
@@ -720,10 +734,10 @@ export async function attachVerificationEvidence(actionKey, rawInput, { issueKey
   }
 
   // Serialize the complete read/check/append, including the first Jira read.
-  return withEvidenceLock(actionKey, () => saveEvidence(actionKey, rawInput, issueKey, classId));
+  return withEvidenceLock(actionKey, () => saveEvidence(actionKey, rawInput, issueKey, classId, revoke));
 }
 
-async function saveEvidence(actionKey, rawInput, issueKey, classId) {
+async function saveEvidence(actionKey, rawInput, issueKey, classId, revoke) {
   const reject = reason => ({ accepted: false, reason });
   // Fetch the fields and properties together. A failed Jira read must never
   // be interpreted as an empty evidence list on this write path.
@@ -735,7 +749,8 @@ async function saveEvidence(actionKey, rawInput, issueKey, classId) {
     const props = issue.properties;
     if (issue.key !== key || !props) return null;
     const evidence = unwrapJiraProperty(props['ldd.evidence']);
-    if (props['ldd.evidence'] != null && !Array.isArray(evidence)) return null;
+    if (props['ldd.evidence'] != null && (!Array.isArray(evidence) ||
+        evidence.some(ev => !ev || typeof ev !== 'object' || Array.isArray(ev) || ev.schemaVersion > 1))) return null;
     return normalizeJiraIssue({
       issue, evidence,
       failureClass: unwrapJiraProperty(props['ldd.failureClass']),
@@ -755,31 +770,57 @@ async function saveEvidence(actionKey, rawInput, issueKey, classId) {
   if (typeof action.controlId !== 'string' || !action.controlId.trim()) {
     return reject('This action has no configured control.');
   }
+  if (revoke) {
+    const reason = typeof rawInput.reason === 'string' ? rawInput.reason.trim() : '';
+    if (!reason || reason.length > 500) {
+      return { ...reject('Enter a reason of up to 500 characters.'), field: 'reason' };
+    }
+    const matches = action.evidence.filter(ev => evidenceId(ev, actionKey) === rawInput.evidenceId);
+    if (matches.length !== 1) return reject('Select one matching evidence record.');
+    const index = action.evidence.indexOf(matches[0]);
+    const old = action.evidence[index];
+    if (!old || old.revocation || old.controlId !== action.controlId ||
+        (old.classId && old.classId !== classId)) {
+      return reject('Evidence changed or unavailable. Refresh the issue.');
+    }
+    const actor = await readJsonAsUser('jira', route`/rest/api/3/myself`);
+    if (!actor.data?.accountId) return reject('Unable to identify the Jira user.');
+    const record = { ...old, schemaVersion: 1, evidenceId: evidenceId(old, actionKey),
+      revocation: { reason, by: actor.data.accountId, at: new Date().toISOString() } };
+    const rows = action.evidence.slice();
+    rows[index] = record;
+    return persistEvidence(actionKey, rows, record);
+  }
   const validation = validateEvidenceSubmission(rawInput, action.controlId);
   if (!validation.accepted) return validation;
 
   const runId = typeof rawInput.runId === 'string' ? rawInput.runId.trim() : '';
-  if (!runId || runId.length > 200) return reject('Enter a test run ID of up to 200 characters.');
+  if (!runId || runId.length > 200) return { ...reject('Enter a test run ID of up to 200 characters.'), field: 'runId' };
 
   // Run IDs are unique per action. Keep the URL check for legacy records
   // and resubmissions of the same run using a different ID.
   const runUrl = value => String(value).split('#')[0].replace(/\/$/, '');
   if (action.evidence.some(ev =>
-    ev.runId === runId || runUrl(ev.url) === runUrl(validation.record.url)
+    !ev.revocation && (ev.runId === runId || runUrl(ev.url) === runUrl(validation.record.url))
   )) {
-    return reject('This run is already linked. Submit a new test run.');
+    return { ...reject('This run is already linked. Submit a new test run.'), field: 'runId' };
   }
   const user = await readJsonAsUser('jira', route`/rest/api/3/myself`);
   if (!user.data?.accountId) return reject('Unable to identify the confirming Jira user.');
   const record = {
     ...validation.record,
+    schemaVersion: 1,
+    evidenceId: randomUUID(),
+    source: 'manual',
     runId,
     confirmedBy: user.data.accountId,
     confirmedAt: new Date().toISOString(),
     classId,
   };
-  const nextEvidence = [...action.evidence, record];
+  return persistEvidence(actionKey, [...action.evidence, record], record);
+}
 
+async function persistEvidence(actionKey, nextEvidence, record) {
   const res = await api
     .asUser()
     .requestJira(route`/rest/api/3/issue/${actionKey}/properties/ldd.evidence`, {
@@ -789,7 +830,7 @@ async function saveEvidence(actionKey, rawInput, issueKey, classId) {
     });
 
   if (res.status === 403) {
-    throw new Error(`You do not have permission to edit ${actionKey} (Edit Issues permission required).`);
+    return { accepted: false, reason: 'Edit Issues permission required.' };
   }
   if (!res.ok) {
     const body = await res.text();
@@ -799,21 +840,27 @@ async function saveEvidence(actionKey, rawInput, issueKey, classId) {
   return { accepted: true, record };
 }
 
-const DASHBOARD_STATUS_ORDER = {
-  Challenged: 0,
-  'Not identified': 1,
-  Applied: 2,
-  Identified: 3,
-  'Insufficient access': 4,
-  Observing: 5,
-  Verified: 6,
-};
+// Lazy per-issue check keeps permissions out of the project-wide query.
+// Writes still run asUser, so a stale UI permission never authorizes a PUT.
+export async function editPermission(key) {
+  if (typeof key !== 'string' || !/^[A-Z][A-Z0-9_]*-[0-9]+$/.test(key)) {
+    return { allowed: false, reason: 'invalidIssue' };
+  }
+  try {
+    const response = await readJsonAsUser('jira',
+      route`/rest/api/3/mypermissions?issueKey=${key}&permissions=EDIT_ISSUES`);
+    const allowed = response.data?.permissions?.EDIT_ISSUES?.havePermission === true;
+    return { allowed, reason: allowed ? null : 'editRequired' };
+  } catch {
+    return { allowed: false, reason: 'retry' };
+  }
+}
 
 /**
  * Aggregates all Failure Classes and unconfirmed incidents across a Jira
  * project for the `jira:projectPage` dashboard using `api.asUser()`.
  */
-export async function loadProjectDashboard(projectKey, siteUrl = null) {
+export async function loadProjectDashboard(projectKey, siteUrl = null, today = new Date().toISOString().slice(0, 10)) {
   const cleanProjectKey = String(projectKey || '').trim().toUpperCase();
   if (!cleanProjectKey) {
     return { status: 'error', message: 'Missing project key.' };
@@ -821,7 +868,7 @@ export async function loadProjectDashboard(projectKey, siteUrl = null) {
 
   const data = await searchLearningIssues(
     cleanProjectKey,
-    ['status', 'priority', 'created', 'issuelinks', 'description', 'project'],
+    ['status', 'priority', 'created', 'issuelinks', 'description', 'project', 'duedate'],
     ['ldd.evidence'],
   );
   if (data.status !== 'ok') return data;
@@ -848,7 +895,12 @@ export async function loadProjectDashboard(projectKey, siteUrl = null) {
       const rlRes = await readJsonAsUser(
         'jira',
         route`/rest/api/3/issue/${issue.key}/remotelink`,
-      );
+      ).catch(() => ({ status: 'read_error' }));
+      if (rlRes.status === 'insufficient_access') {
+        issue.propertyAccessDenied = [{ propKey: 'remotelink' }];
+      } else if (rlRes.status !== 'ok' || !Array.isArray(rlRes.data)) {
+        issue.propertyReadErrors = [{ propKey: 'remotelink', httpStatus: 0 }];
+      }
       const links =
         rlRes.status === 'ok' && Array.isArray(rlRes.data)
           ? rlRes.data
@@ -939,6 +991,7 @@ export async function loadProjectDashboard(projectKey, siteUrl = null) {
     const latestVerifiedAt = latestVerifiedRaw ? formatDisplayDate(latestVerifiedRaw) : null;
 
     classes.push({
+      ...queueRow(group.issues, ruleEval, today),
       classId: group.classId,
       name: group.name,
       components: uniqueComponents,
@@ -957,15 +1010,11 @@ export async function loadProjectDashboard(projectKey, siteUrl = null) {
     });
   }
 
-  classes.sort((a, b) => {
-    const rankA = DASHBOARD_STATUS_ORDER[a.status] ?? 99;
-    const rankB = DASHBOARD_STATUS_ORDER[b.status] ?? 99;
-    if (rankA !== rankB) return rankA - rankB;
-    return b.counts.incidents - a.counts.incidents;
-  });
+  classes.sort(compareRows);
 
   const summaryKpis = {
     totalClasses: classes.length,
+    needsAttentionCount: classes.filter(c => c.needsAttention).length,
     urgentCount: classes.filter(
       (c) => c.status === 'Challenged' || c.status === 'Not identified',
     ).length,

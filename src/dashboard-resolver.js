@@ -14,7 +14,14 @@ resolver.define('getDashboardData', async (req) => {
   const projectKey = req.context?.extension?.project?.key;
   const siteUrl = req.context?.siteUrl || null;
   console.log(`[dashboard:getDashboardData] projectKey=${projectKey} siteUrl=${siteUrl || '(none)'}`);
-  return loadProjectDashboard(projectKey, siteUrl);
+  const zone = req.payload?.timeZone;
+  let today;
+  if (typeof zone === 'string') {
+    try {
+      today = new Intl.DateTimeFormat('en-CA', { timeZone: zone }).format(new Date());
+    } catch { /* An invalid display preference falls back to UTC. */ }
+  }
+  return loadProjectDashboard(projectKey, siteUrl, today);
 });
 
 export const handler = resolver.getDefinitions();

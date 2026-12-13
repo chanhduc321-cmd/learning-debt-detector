@@ -3,7 +3,7 @@
  * -----------------------------------------------------------------------------
  * Forge backend resolver for the `jira:issuePanel` UI Kit 2 view.
  *
- * Exposes three resolver functions:
+ * Exposes read, write and permission handlers:
  *   - `getPanelData`   : loads Jira + Confluence context and runs the rule engine.
  *   - `confirmClass`   : records a human-confirmed failure class on the issue.
  *   - `submitEvidence` : validates verification evidence through the rule engine
@@ -13,9 +13,12 @@
  */
 
 import Resolver from '@forge/resolver';
+import { evidenceHistory, nextStep } from './rules/ux.js';
 import { evidenceOptions, savedEvidenceStatus } from './rules/evidence-view.js';
 import {
   attachVerificationEvidence,
+  editPermission,
+  revokeVerificationEvidence,
   clearFailureClass,
   confirmFailureClass,
   loadLearningContext,
@@ -65,6 +68,9 @@ async function buildPanelViewModel(issueKey, siteUrl = null) {
       controlId: target.controlId,
     },
     confirmationState: target.failureClass ? 'confirmed' : 'unconfirmed',
+    nextStep: !target.failureClass && !['Incomplete data', 'Insufficient access'].includes(ruleEvaluation.status)
+      ? 'confirmClass' : nextStep(ruleEvaluation),
+    evidenceHistory: evidenceHistory(target, confirmedRelated),
     suggestedClasses,
     evidenceActions: evidenceOptions(target, confirmedRelated, ruleEvaluation.targetActionKey),
     ruleEvaluation,
@@ -97,10 +103,17 @@ resolver.define('clearClass', async (req) => {
   return buildPanelViewModel(issueKey, siteUrl);
 });
 
-resolver.define('submitEvidence', async (req) => {
+resolver.define('getEditPermission', req =>
+  editPermission(req.payload?.actionKey || req.context?.extension?.issue?.key));
+
+resolver.define('submitEvidence', req => updateEvidence(req, false));
+resolver.define('revokeEvidence', req => updateEvidence(req, true));
+
+async function updateEvidence(req, revoke) {
   const issueKey = req.context?.extension?.issue?.key;
   const input = req.payload || {};
-  const outcome = await attachVerificationEvidence(input.actionKey, input, {
+  const change = revoke ? revokeVerificationEvidence : attachVerificationEvidence;
+  const outcome = await change(input.actionKey, input, {
     issueKey,
     classId: input.classId,
   });
@@ -109,6 +122,7 @@ resolver.define('submitEvidence', async (req) => {
     return {
       accepted: false,
       reason: outcome.reason,
+      field: outcome.field || 'actionKey',
     };
   }
 
@@ -116,6 +130,12 @@ resolver.define('submitEvidence', async (req) => {
   const refreshed = await buildPanelViewModel(issueKey, req.context?.siteUrl || null)
     .catch(() => null);
   const data = refreshed?.status === 'ok' ? refreshed : null;
+  if (revoke) {
+    const visible = data?.evidenceHistory.some(ev => ev.actionKey === input.actionKey &&
+      ev.evidenceId === input.evidenceId && ev.revocation);
+    return { accepted: true, record: outcome.record, data: visible ? data : null,
+      refreshRequired: !visible };
+  }
   const verdict = savedEvidenceStatus(data?.ruleEvaluation, input.actionKey, outcome.record);
   return {
     accepted: true,
@@ -123,6 +143,6 @@ resolver.define('submitEvidence', async (req) => {
     verdict,
     data,
   };
-});
+}
 
 export const handler = resolver.getDefinitions();
