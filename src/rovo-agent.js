@@ -92,7 +92,9 @@ export async function getLearningTimeline(payload) {
     suggestedClasses,
     ruleEvaluation,
     // Use permission-checked Confluence records below for all page citations.
-    relatedIssues: confirmedRelated.map(({ remoteLinks, ...issue }) => issue),
+    // Only ruleEvaluation.acceptedEvidence is proof. Do not send revoked
+    // records, audit reasons or unrelated history to the agent.
+    relatedIssues: confirmedRelated.map(({ remoteLinks, evidence, ...issue }) => issue),
     candidateIssues,
     confluencePages: pages,
   };

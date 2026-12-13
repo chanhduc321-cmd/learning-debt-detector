@@ -1,0 +1,617 @@
+{
+  "dashboard": {
+    "status": "ok",
+    "projectKey": "PAY",
+    "summaryKpis": {
+      "totalClasses": 1,
+      "needsAttentionCount": 1,
+      "urgentCount": 0,
+      "notVerifiedCount": 1,
+      "verifiedCount": 0,
+      "unconfirmedCount": 0
+    },
+    "classes": [
+      {
+        "actions": [
+          {
+            "key": "PAY-2",
+            "url": "https://demo.invalid/browse/PAY-2",
+            "summary": "Limit retries",
+            "nextStep": "addEvidence",
+            "overdueSince": "2026-12-10"
+          },
+          {
+            "key": "PAY-3",
+            "url": "https://demo.invalid/browse/PAY-3",
+            "summary": "Add circuit breaker",
+            "nextStep": "addEvidence",
+            "overdueSince": "2026-12-10"
+          }
+        ],
+        "severity": null,
+        "rank": 1,
+        "overdueSince": "2026-12-10",
+        "nextStep": "addEvidence",
+        "needsAttention": true,
+        "classId": "timeout",
+        "name": "timeout",
+        "components": [],
+        "status": "Applied",
+        "wording": "Applied · Not verified · 0/2 controls verified",
+        "lozengeAppearance": "moved",
+        "counts": {
+          "verifiedControls": 0,
+          "requiredControls": 2,
+          "incidents": 1,
+          "actions": 2,
+          "doneActions": 2,
+          "openActions": 0,
+          "acceptedEvidence": 0,
+          "postmortems": 0,
+          "runbooks": 0,
+          "insufficientAccess": 0,
+          "readErrors": 0
+        },
+        "topReason": "PAY-2 (retry): Done without verification evidence",
+        "expectedControlId": "retry",
+        "targetActionKey": "PAY-2",
+        "targetActionUrl": "https://demo.invalid/browse/PAY-2",
+        "latestIncidentKey": "PAY-1",
+        "latestIncidentUrl": "https://demo.invalid/browse/PAY-1",
+        "latestVerifiedAt": null,
+        "challengedInfo": null
+      }
+    ],
+    "unconfirmedIncidents": []
+  },
+  "multiAction": {
+    "status": "ok",
+    "issue": {
+      "key": "PAY-1",
+      "url": "https://demo.invalid/browse/PAY-1",
+      "summary": "Payment timeout",
+      "kind": "incident",
+      "statusCategory": null,
+      "components": [],
+      "failureClass": {
+        "classId": "timeout"
+      },
+      "controlId": null
+    },
+    "confirmationState": "confirmed",
+    "nextStep": "addEvidence",
+    "evidenceHistory": [],
+    "suggestedClasses": [
+      {
+        "classId": "timeout",
+        "name": "timeout",
+        "controlId": null,
+        "sampleKeys": [
+          "PAY-2",
+          "PAY-3"
+        ],
+        "sameComponent": false
+      }
+    ],
+    "evidenceActions": [
+      {
+        "value": "PAY-2",
+        "label": "PAY-2 · Limit retries · retry",
+        "controlId": "retry"
+      },
+      {
+        "value": "PAY-3",
+        "label": "PAY-3 · Add circuit breaker · breaker",
+        "controlId": "breaker"
+      }
+    ],
+    "ruleEvaluation": {
+      "status": "Applied",
+      "wording": "Applied · Not verified · 0/2 controls verified",
+      "lozengeAppearance": "moved",
+      "reasons": [
+        "PAY-2 (retry): Done without verification evidence",
+        "PAY-3 (breaker): Done without verification evidence"
+      ],
+      "expectedControlId": "retry",
+      "targetActionKey": "PAY-2",
+      "acceptedEvidence": [],
+      "controlCoverage": [
+        {
+          "actionKey": "PAY-2",
+          "controlId": "retry",
+          "verified": false
+        },
+        {
+          "actionKey": "PAY-3",
+          "controlId": "breaker",
+          "verified": false
+        }
+      ],
+      "actionClosureWarning": null,
+      "challengedInfo": null,
+      "counts": {
+        "verifiedControls": 0,
+        "requiredControls": 2,
+        "incidents": 1,
+        "actions": 2,
+        "doneActions": 2,
+        "openActions": 0,
+        "acceptedEvidence": 0,
+        "postmortems": 0,
+        "runbooks": 0,
+        "insufficientAccess": 0,
+        "readErrors": 0
+      }
+    },
+    "timeline": [
+      {
+        "date": "",
+        "timestamp": "",
+        "kind": "incident",
+        "keyOrId": "PAY-1",
+        "title": "Payment timeout",
+        "url": "https://demo.invalid/browse/PAY-1",
+        "statusLabel": "",
+        "note": ""
+      },
+      {
+        "date": "",
+        "timestamp": "",
+        "kind": "corrective-action",
+        "keyOrId": "PAY-2",
+        "title": "Limit retries",
+        "url": "https://demo.invalid/browse/PAY-2",
+        "statusLabel": "done",
+        "note": "Control: retry"
+      },
+      {
+        "date": "",
+        "timestamp": "",
+        "kind": "corrective-action",
+        "keyOrId": "PAY-3",
+        "title": "Add circuit breaker",
+        "url": "https://demo.invalid/browse/PAY-3",
+        "statusLabel": "done",
+        "note": "Control: breaker"
+      }
+    ]
+  },
+  "editable": {
+    "allowed": true,
+    "reason": null
+  },
+  "revoked": {
+    "accepted": true,
+    "record": {
+      "title": "R1",
+      "url": "https://ci.example.com/R1",
+      "controlId": "retry",
+      "result": "PASS",
+      "reviewer": "QA",
+      "executedAt": "2025-12-10T01:00:00.000Z",
+      "recordedAt": "2026-12-13T14:25:38.608Z",
+      "schemaVersion": 1,
+      "evidenceId": "a1ef06ff-ff24-4ba5-b83a-115ffdb43540",
+      "source": "manual",
+      "runId": "R1",
+      "confirmedBy": "jira-user",
+      "confirmedAt": "2026-12-13T14:25:38.608Z",
+      "classId": "timeout",
+      "revocation": {
+        "reason": "Wrong test",
+        "by": "jira-user",
+        "at": "2026-12-13T14:25:38.612Z"
+      }
+    },
+    "data": {
+      "status": "ok",
+      "issue": {
+        "key": "PAY-1",
+        "url": "https://demo.invalid/browse/PAY-1",
+        "summary": "Payment timeout",
+        "kind": "incident",
+        "statusCategory": null,
+        "components": [],
+        "failureClass": {
+          "classId": "timeout"
+        },
+        "controlId": null
+      },
+      "confirmationState": "confirmed",
+      "nextStep": "addEvidence",
+      "evidenceHistory": [
+        {
+          "actionKey": "PAY-2",
+          "evidenceId": "a1ef06ff-ff24-4ba5-b83a-115ffdb43540",
+          "controlId": "retry",
+          "title": "R1",
+          "runId": "R1",
+          "url": "https://ci.example.com/R1",
+          "executedAt": "2025-12-10T01:00:00.000Z",
+          "result": "PASS",
+          "reviewer": "QA",
+          "confirmedBy": "jira-user",
+          "confirmedAt": "2026-12-13T14:25:38.608Z",
+          "source": "manual",
+          "revocation": {
+            "reason": "Wrong test",
+            "by": "jira-user",
+            "at": "2026-12-13T14:25:38.612Z"
+          },
+          "canRevoke": false
+        }
+      ],
+      "suggestedClasses": [
+        {
+          "classId": "timeout",
+          "name": "timeout",
+          "controlId": null,
+          "sampleKeys": [
+            "PAY-2",
+            "PAY-3"
+          ],
+          "sameComponent": false
+        }
+      ],
+      "evidenceActions": [
+        {
+          "value": "PAY-2",
+          "label": "PAY-2 · Limit retries · retry",
+          "controlId": "retry"
+        },
+        {
+          "value": "PAY-3",
+          "label": "PAY-3 · Add circuit breaker · breaker",
+          "controlId": "breaker"
+        }
+      ],
+      "ruleEvaluation": {
+        "status": "Applied",
+        "wording": "Applied · Not verified · 0/2 controls verified",
+        "lozengeAppearance": "moved",
+        "reasons": [
+          "PAY-2 (retry): Done without verification evidence",
+          "PAY-3 (breaker): Done without verification evidence"
+        ],
+        "expectedControlId": "retry",
+        "targetActionKey": "PAY-2",
+        "acceptedEvidence": [],
+        "controlCoverage": [
+          {
+            "actionKey": "PAY-2",
+            "controlId": "retry",
+            "verified": false
+          },
+          {
+            "actionKey": "PAY-3",
+            "controlId": "breaker",
+            "verified": false
+          }
+        ],
+        "actionClosureWarning": null,
+        "challengedInfo": null,
+        "counts": {
+          "verifiedControls": 0,
+          "requiredControls": 2,
+          "incidents": 1,
+          "actions": 2,
+          "doneActions": 2,
+          "openActions": 0,
+          "acceptedEvidence": 0,
+          "postmortems": 0,
+          "runbooks": 0,
+          "insufficientAccess": 0,
+          "readErrors": 0
+        }
+      },
+      "timeline": [
+        {
+          "date": "",
+          "timestamp": "",
+          "kind": "incident",
+          "keyOrId": "PAY-1",
+          "title": "Payment timeout",
+          "url": "https://demo.invalid/browse/PAY-1",
+          "statusLabel": "",
+          "note": ""
+        },
+        {
+          "date": "",
+          "timestamp": "",
+          "kind": "corrective-action",
+          "keyOrId": "PAY-2",
+          "title": "Limit retries",
+          "url": "https://demo.invalid/browse/PAY-2",
+          "statusLabel": "done",
+          "note": "Control: retry"
+        },
+        {
+          "date": "",
+          "timestamp": "",
+          "kind": "corrective-action",
+          "keyOrId": "PAY-3",
+          "title": "Add circuit breaker",
+          "url": "https://demo.invalid/browse/PAY-3",
+          "statusLabel": "done",
+          "note": "Control: breaker"
+        }
+      ]
+    },
+    "refreshRequired": false
+  },
+  "denied": {
+    "allowed": false,
+    "reason": "editRequired"
+  },
+  "restricted": {
+    "status": "ok",
+    "issue": {
+      "key": "PAY-1",
+      "url": "https://demo.invalid/browse/PAY-1",
+      "summary": "Payment timeout",
+      "kind": "incident",
+      "statusCategory": null,
+      "components": [],
+      "failureClass": {
+        "classId": "timeout"
+      },
+      "controlId": null
+    },
+    "confirmationState": "confirmed",
+    "nextStep": "reviewAccess",
+    "evidenceHistory": [
+      {
+        "actionKey": "PAY-2",
+        "evidenceId": "a1ef06ff-ff24-4ba5-b83a-115ffdb43540",
+        "controlId": "retry",
+        "title": "R1",
+        "runId": "R1",
+        "url": "https://ci.example.com/R1",
+        "executedAt": "2025-12-10T01:00:00.000Z",
+        "result": "PASS",
+        "reviewer": "QA",
+        "confirmedBy": "jira-user",
+        "confirmedAt": "2026-12-13T14:25:38.608Z",
+        "source": "manual",
+        "revocation": {
+          "reason": "Wrong test",
+          "by": "jira-user",
+          "at": "2026-12-13T14:25:38.612Z"
+        },
+        "canRevoke": false
+      }
+    ],
+    "suggestedClasses": [
+      {
+        "classId": "timeout",
+        "name": "timeout",
+        "controlId": null,
+        "sampleKeys": [
+          "PAY-2",
+          "PAY-3"
+        ],
+        "sameComponent": false
+      }
+    ],
+    "evidenceActions": [
+      {
+        "value": "PAY-2",
+        "label": "PAY-2 · Limit retries · retry",
+        "controlId": "retry"
+      },
+      {
+        "value": "PAY-3",
+        "label": "PAY-3 · Add circuit breaker · breaker",
+        "controlId": "breaker"
+      }
+    ],
+    "ruleEvaluation": {
+      "status": "Insufficient access",
+      "wording": "Insufficient access · Some linked records cannot be read with your permissions · 0/2 controls verified",
+      "lozengeAppearance": "default",
+      "reasons": [
+        "PAY-2 (retry): Done without verification evidence",
+        "PAY-3 (breaker): Done without verification evidence",
+        "1 linked Jira issue(s) could not be read under your permissions"
+      ],
+      "expectedControlId": "retry",
+      "targetActionKey": "PAY-2",
+      "acceptedEvidence": [],
+      "controlCoverage": [
+        {
+          "actionKey": "PAY-2",
+          "controlId": "retry",
+          "verified": false
+        },
+        {
+          "actionKey": "PAY-3",
+          "controlId": "breaker",
+          "verified": false
+        }
+      ],
+      "actionClosureWarning": null,
+      "challengedInfo": null,
+      "counts": {
+        "verifiedControls": 0,
+        "requiredControls": 2,
+        "incidents": 1,
+        "actions": 2,
+        "doneActions": 2,
+        "openActions": 0,
+        "acceptedEvidence": 0,
+        "postmortems": 0,
+        "runbooks": 0,
+        "insufficientAccess": 1,
+        "readErrors": 0
+      }
+    },
+    "timeline": [
+      {
+        "date": "",
+        "timestamp": "",
+        "kind": "incident",
+        "keyOrId": "PAY-1",
+        "title": "Payment timeout",
+        "url": "https://demo.invalid/browse/PAY-1",
+        "statusLabel": "",
+        "note": ""
+      },
+      {
+        "date": "",
+        "timestamp": "",
+        "kind": "corrective-action",
+        "keyOrId": "PAY-2",
+        "title": "Limit retries",
+        "url": "https://demo.invalid/browse/PAY-2",
+        "statusLabel": "done",
+        "note": "Control: retry"
+      },
+      {
+        "date": "",
+        "timestamp": "",
+        "kind": "corrective-action",
+        "keyOrId": "PAY-3",
+        "title": "Add circuit breaker",
+        "url": "https://demo.invalid/browse/PAY-3",
+        "statusLabel": "done",
+        "note": "Control: breaker"
+      }
+    ]
+  },
+  "partial": {
+    "status": "ok",
+    "issue": {
+      "key": "PAY-1",
+      "url": "https://demo.invalid/browse/PAY-1",
+      "summary": "Payment timeout",
+      "kind": "incident",
+      "statusCategory": null,
+      "components": [],
+      "failureClass": {
+        "classId": "timeout"
+      },
+      "controlId": null
+    },
+    "confirmationState": "confirmed",
+    "nextStep": "retry",
+    "evidenceHistory": [
+      {
+        "actionKey": "PAY-2",
+        "evidenceId": "a1ef06ff-ff24-4ba5-b83a-115ffdb43540",
+        "controlId": "retry",
+        "title": "R1",
+        "runId": "R1",
+        "url": "https://ci.example.com/R1",
+        "executedAt": "2025-12-10T01:00:00.000Z",
+        "result": "PASS",
+        "reviewer": "QA",
+        "confirmedBy": "jira-user",
+        "confirmedAt": "2026-12-13T14:25:38.608Z",
+        "source": "manual",
+        "revocation": {
+          "reason": "Wrong test",
+          "by": "jira-user",
+          "at": "2026-12-13T14:25:38.612Z"
+        },
+        "canRevoke": false
+      }
+    ],
+    "suggestedClasses": [
+      {
+        "classId": "timeout",
+        "name": "timeout",
+        "controlId": null,
+        "sampleKeys": [
+          "PAY-2",
+          "PAY-3"
+        ],
+        "sameComponent": false
+      }
+    ],
+    "evidenceActions": [
+      {
+        "value": "PAY-2",
+        "label": "PAY-2 · Limit retries · retry",
+        "controlId": "retry"
+      },
+      {
+        "value": "PAY-3",
+        "label": "PAY-3 · Add circuit breaker · breaker",
+        "controlId": "breaker"
+      }
+    ],
+    "ruleEvaluation": {
+      "status": "Incomplete data",
+      "wording": "Incomplete data · Some records could not be loaded (temporary error) · 0/2 controls verified",
+      "lozengeAppearance": "default",
+      "reasons": [
+        "PAY-2 (retry): Done without verification evidence",
+        "PAY-3 (breaker): Done without verification evidence",
+        "Temporary read error while loading Jira data (PAY-3: remotelink (HTTP 0)) — retry later; missing evidence is not assumed"
+      ],
+      "expectedControlId": "retry",
+      "targetActionKey": "PAY-2",
+      "acceptedEvidence": [],
+      "controlCoverage": [
+        {
+          "actionKey": "PAY-2",
+          "controlId": "retry",
+          "verified": false
+        },
+        {
+          "actionKey": "PAY-3",
+          "controlId": "breaker",
+          "verified": false
+        }
+      ],
+      "actionClosureWarning": null,
+      "challengedInfo": null,
+      "counts": {
+        "verifiedControls": 0,
+        "requiredControls": 2,
+        "incidents": 1,
+        "actions": 2,
+        "doneActions": 2,
+        "openActions": 0,
+        "acceptedEvidence": 0,
+        "postmortems": 0,
+        "runbooks": 0,
+        "insufficientAccess": 0,
+        "readErrors": 1
+      }
+    },
+    "timeline": [
+      {
+        "date": "",
+        "timestamp": "",
+        "kind": "incident",
+        "keyOrId": "PAY-1",
+        "title": "Payment timeout",
+        "url": "https://demo.invalid/browse/PAY-1",
+        "statusLabel": "",
+        "note": ""
+      },
+      {
+        "date": "",
+        "timestamp": "",
+        "kind": "corrective-action",
+        "keyOrId": "PAY-2",
+        "title": "Limit retries",
+        "url": "https://demo.invalid/browse/PAY-2",
+        "statusLabel": "done",
+        "note": "Control: retry"
+      },
+      {
+        "date": "",
+        "timestamp": "",
+        "kind": "corrective-action",
+        "keyOrId": "PAY-3",
+        "title": "Add circuit breaker",
+        "url": "https://demo.invalid/browse/PAY-3",
+        "statusLabel": "done",
+        "note": "Control: breaker"
+      }
+    ]
+  }
+}

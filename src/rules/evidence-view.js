@@ -23,7 +23,8 @@ export function evidenceOptions(target, related, preferredKey) {
 // write alone, or from a stale timeline that does not contain this run.
 export function savedEvidenceStatus(evaluation, actionKey, record) {
   const visible = evaluation?.acceptedEvidence.some(ev =>
-    ev.actionKey === actionKey && ev.runId === record.runId);
+    ev.actionKey === actionKey && (record.evidenceId
+      ? ev.evidenceId === record.evidenceId : ev.runId === record.runId));
   if (!visible) {
     return {
       status: 'Refresh required',
