@@ -89,10 +89,11 @@ export const EN = {
     },
     addEvidence: {
       badge: 'Not verified',
+      assessmentHeading: "Done doesn't mean verified.",
       headline: 'Closed corrective action lacks passing verification evidence.',
       fallbackReason:
         'Marking a corrective action Done does not prove the failure mode is prevented.',
-      nextStepTitle: 'Next step',
+      nextStepTitle: 'Verification required',
       nextStepBodyWithControl: (actionKey, controlId) =>
         `Attach a passing test result for ${actionKey} (control: ${controlId}).`,
       nextStepBodyGeneric:
@@ -101,6 +102,7 @@ export const EN = {
     },
     viewEvidence: {
       badge: 'Verified',
+      assessmentHeading: 'Verification confirmed.',
       headline: 'All closed corrective actions have passing verification evidence.',
       fallbackReason:
         'Every required control has passing verification evidence recorded after any prior incident.',
@@ -111,10 +113,11 @@ export const EN = {
     },
     reviewRecurrence: {
       badge: 'Challenged · Recurred',
+      assessmentHeading: 'Verification challenged by recurrence.',
       headline: 'A new incident occurred after previous verification.',
       fallbackReason:
         'Earlier verification did not prevent a subsequent recurrence.',
-      nextStepTitle: 'Next step',
+      nextStepTitle: 'Recurrence detected',
       nextStepBody:
         'Review the recurring incident against prior verification first, then attach newer passing evidence covering the updated failure conditions.',
       primaryCta: 'Review recurrence',
@@ -143,15 +146,33 @@ export const EN = {
   },
 
   panel: {
+    principleTooltip:
+      'Done ≠ Verified: closing a Jira corrective action does not prove the failure mode is prevented until passing verification evidence is linked.',
+    progressHeading: 'Learning progress',
+    progressChallengedHint:
+      'Previous verification was challenged by a newer incident and requires replacement evidence.',
+    metrics: {
+      actionsLabel: 'Actions completed',
+      actionsTooltip: 'Done corrective actions for this failure class.',
+      verificationLabel: 'Verification',
+      verificationTooltip: 'Required controls with passing, non-revoked verification evidence.',
+      documentsLabel: 'Documents',
+      documentsTooltip: 'Linked Confluence postmortems and runbooks.',
+      incidentsLabel: 'Incidents',
+      incidentsTooltip: 'Linked Jira incidents in this failure class.',
+    },
     controlCoverageLabel: 'Control coverage',
     controlCoverageSummary: (verified, required) =>
       `${verified} of ${required} ${required === 1 ? 'control' : 'controls'} verified`,
     whyHeading: 'Why this status',
     timelineHeading: 'Learning timeline',
+    timelineCount: (n) => `${n} ${n === 1 ? 'event' : 'events'}`,
     timelineEmpty: 'No timeline records found for this issue.',
     timelineEmptyFiltered: 'No timeline events match this filter.',
+    timelineShowEarlier: (n) => `Show ${n} earlier ${n === 1 ? 'event' : 'events'}`,
     timelineShowAll: (n) => `Show all ${n} timeline events`,
-    timelineCollapse: 'Show recent events only',
+    timelineCollapse: 'Collapse earlier events',
+    timelineAwaitingVerification: 'Awaiting verification evidence',
     timelineFilterIncidents: 'Showing incidents only',
     timelineFilterActions: 'Showing corrective actions only',
     timelineFilterReset: 'Show all events',

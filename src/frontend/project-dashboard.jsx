@@ -25,6 +25,7 @@ import ForgeReconciler, {
   DynamicTable,
   EmptyState,
   Heading,
+  Icon,
   Inline,
   Link,
   LinkButton,
@@ -34,6 +35,7 @@ import ForgeReconciler, {
   Stack,
   Tag,
   Text,
+  Tooltip,
   useProductContext,
 } from '@forge/react';
 import { invoke, view } from '@forge/bridge';
@@ -345,11 +347,12 @@ const App = () => {
                   <Button
                     appearance="subtle"
                     spacing="compact"
+                    iconBefore={isExpanded ? 'chevron-down' : 'chevron-right'}
                     onClick={() => toggleExpandClass(cls.classId)}
                   >
                     {isExpanded
-                      ? `▾ ${EN.dashboard.hideActions(cls.actions.length)}`
-                      : `▸ ${EN.dashboard.showActions(cls.actions.length)}`}
+                      ? EN.dashboard.hideActions(cls.actions.length)
+                      : EN.dashboard.showActions(cls.actions.length)}
                   </Button>
                 </Inline>
               )}
@@ -422,7 +425,9 @@ const App = () => {
             <Lozenge appearance="inprogress" isBold>
               {projectKey}
             </Lozenge>
-            <Lozenge appearance="default">{EN.app.principleBadge}</Lozenge>
+            <Tooltip content={EN.panel.principleTooltip}>
+              <Lozenge appearance="default">{EN.app.principleBadge}</Lozenge>
+            </Tooltip>
             {lastUpdatedLabel && (
               <Text size="small" color="color.text.subtle">
                 {EN.dashboard.updatedAt(lastUpdatedLabel)}
@@ -537,9 +542,17 @@ const App = () => {
                   ))}
                 </Inline>
 
-                <Text size="small" color="color.text.subtle">
-                  {EN.dashboard.rankingLegend}
-                </Text>
+                <Inline space="space.075" alignBlock="center">
+                  <Icon
+                    glyph="status-information"
+                    color="color.icon.subtle"
+                    size="small"
+                    label=""
+                  />
+                  <Text size="small" color="color.text.subtle">
+                    {EN.dashboard.rankingLegend}
+                  </Text>
+                </Inline>
               </Stack>
 
               {viewState === 'all_clear' ? (

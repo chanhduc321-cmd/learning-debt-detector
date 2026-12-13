@@ -24,6 +24,47 @@ export const panelRootStyle = xcss({
   paddingBlock: 'space.050',
 });
 
+export const panelCardStyle = xcss({
+  width: '100%',
+  backgroundColor: 'elevation.surface',
+  borderColor: 'color.border',
+  borderStyle: 'solid',
+  borderWidth: 'border.width',
+  borderRadius: 'border.radius.200',
+  padding: 'space.200',
+});
+
+export const sectionDividerStyle = xcss({
+  width: '100%',
+  borderTopColor: 'color.border',
+  borderTopStyle: 'solid',
+  borderTopWidth: 'border.width',
+  paddingTop: 'space.200',
+});
+
+export const nextActionBoxStyle = xcss({
+  width: '100%',
+  backgroundColor: 'elevation.surface.sunken',
+  borderColor: 'color.border',
+  borderStyle: 'solid',
+  borderWidth: 'border.width',
+  borderRadius: 'border.radius.200',
+  padding: 'space.150',
+});
+
+export const timelineRowStyle = xcss({
+  width: '100%',
+  paddingBlock: 'space.075',
+});
+
+export const disclosureRowStyle = xcss({
+  width: '100%',
+  borderTopColor: 'color.border',
+  borderTopStyle: 'solid',
+  borderTopWidth: 'border.width',
+  paddingTop: 'space.100',
+});
+
 export const surfaceCardStyle = xcss({
   width: '100%',
   backgroundColor: 'elevation.surface',
