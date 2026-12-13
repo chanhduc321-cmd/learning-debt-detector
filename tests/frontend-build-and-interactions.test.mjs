@@ -266,6 +266,11 @@ const FORGE_REACT_MOCK = `
   export default {
     render: (el) => { globalThis.__forgeMockState.capturedRoot = el; },
   };
+  export const Pressable = make('Pressable');
+  export const Tabs = make('Tabs');
+  export const TabList = make('TabList');
+  export const Tab = make('Tab');
+  export const TabPanel = make('TabPanel');
   export const Badge = make('Badge');
   export const Box = make('Box');
   export const Button = make('Button');
@@ -1032,4 +1037,33 @@ test('UI-UX-POLISH regression: ProgressTracker, horizontal metrics, semantic ico
   await act(async () => {
     renderer.unmount();
   });
+});
+
+test('Dashboard keeps KPI selection, tabs and refresh in sync while incidents toggle independently', async () => {
+  const payload = {
+    ...CODEX_SAMPLES.dashboard,
+    unconfirmedIncidents: [{ key: 'PAY-9', summary: 'Check pending incident', components: [] }],
+  };
+  const renderer = await mountEntry('project-dashboard.jsx', { invoke: async () => payload });
+  const cards = () => findAll(renderer.toJSON(), n => n.type === 'ui-Pressable');
+  const tabs = () => findAll(renderer.toJSON(), n => n.type === 'ui-Tabs')[0].props;
+  const click = async (handler) => act(async () => { handler(); await flush(); });
+  assert.equal(cards().length, 4);
+  assert.equal(tabs().selected, 0);
+  assert.match(collectText(cards()[0]), /1\s+class/);
+  const inactive = cards()[2].props.xcss;
+  await click(cards()[2].props.onClick);
+  assert.equal(tabs().selected, 2);
+  assert.notDeepEqual(cards()[2].props.xcss, inactive);
+  assert.doesNotMatch(collectText(renderer.toJSON()), /timeout/);
+  await click(() => tabs().onChange(3));
+  assert.deepEqual(cards()[2].props.xcss, inactive);
+  assert.match(collectText(renderer.toJSON()), /timeout/);
+  await click(findButton(renderer.toJSON(), 'Show 2').props.onClick);
+  assert.ok(findButton(renderer.toJSON(), 'Hide 2'));
+  await click(cards()[3].props.onClick);
+  assert.match(collectText(renderer.toJSON()), /Check pending incident/);
+  await click(findButton(renderer.toJSON(), 'Refresh').props.onClick);
+  assert.equal(tabs().selected, 3);
+  assert.match(collectText(renderer.toJSON()), /timeout/);
 });

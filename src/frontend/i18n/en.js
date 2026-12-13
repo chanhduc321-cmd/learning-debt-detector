@@ -346,6 +346,13 @@ export const EN = {
   dashboard: {
     title: (projectKey) => `Learning Debt Overview · ${projectKey}`,
     updatedAt: (formattedTime) => `Updated ${formattedTime}`,
+    classesTitle: 'Failure classes',
+    sortOrder: 'Sort order',
+    statusDue: 'Status & Due',
+    unit: (count, incidents) => incidents
+      ? (count === 1 ? 'incident' : 'incidents')
+      : (count === 1 ? 'class' : 'classes'),
+    unclassifiedHint: 'Confirm a failure class inside each incident to track its postmortems and verification controls.',
     rankingLegend:
       'Sorted by: Challenged → Oldest overdue → Missing evidence → Other (tie-break: highest severity, then class name)',
     filters: {

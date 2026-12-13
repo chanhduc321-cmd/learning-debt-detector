@@ -106,80 +106,48 @@ export const disclosureBoxStyle = xcss({
   padding: 'space.100',
 });
 
-export const kpiTileStyle = xcss({
-  width: '100%',
-  backgroundColor: 'elevation.surface.raised',
-  boxShadow: 'elevation.shadow.raised',
-  borderColor: 'color.border',
-  borderStyle: 'solid',
-  borderWidth: 'border.width',
-  borderRadius: 'border.radius.200',
-  paddingBlock: 'space.150',
-  paddingInline: 'space.200',
+// Wrap pairs as a unit so the summary never leaves a single orphan card.
+// The two Pressables inside a pair share the remaining width equally.
+export const metricPairStyle = xcss({
+  width: '416px',
+  maxWidth: '100%',
+  flexGrow: 1,
 });
 
+function metricStyles(tone) {
+  const border = 'color.border.' + tone;
+  const background = 'color.background.' + tone;
+  const card = /** @type {const} */ ({
+    width: '44%',
+    minWidth: '0px',
+    flexGrow: 1,
+    textAlign: 'left',
+    padding: 'space.150',
+    borderStyle: 'solid',
+    borderWidth: 'border.width',
+    borderRadius: 'border.radius.200',
+    borderTopWidth: 'border.width.selected',
+  });
+  return {
+    base: xcss({ ...card, borderColor: 'color.border', borderTopColor: border, backgroundColor: 'elevation.surface' }),
+    selected: xcss({ ...card, borderColor: border, backgroundColor: background }),
+    icon: xcss({ backgroundColor: background, padding: 'space.075', borderRadius: 'border.radius.400' }),
+  };
+}
+
 export const kpiCardStyles = {
-  neutral: xcss({
-    width: '100%',
-    minWidth: '170px',
-    backgroundColor: 'elevation.surface.raised',
-    boxShadow: 'elevation.shadow.raised',
-    borderColor: 'color.border',
-    borderStyle: 'solid',
-    borderWidth: 'border.width',
-    borderRadius: 'border.radius.200',
-    paddingBlock: 'space.150',
-    paddingInline: 'space.200',
-  }),
-  warning: xcss({
-    width: '100%',
-    minWidth: '170px',
-    backgroundColor: 'elevation.surface.raised',
-    boxShadow: 'elevation.shadow.raised',
-    borderColor: 'color.border.warning',
-    borderStyle: 'solid',
-    borderWidth: 'border.width',
-    borderRadius: 'border.radius.200',
-    paddingBlock: 'space.150',
-    paddingInline: 'space.200',
-  }),
-  danger: xcss({
-    width: '100%',
-    minWidth: '170px',
-    backgroundColor: 'elevation.surface.raised',
-    boxShadow: 'elevation.shadow.raised',
-    borderColor: 'color.border.danger',
-    borderStyle: 'solid',
-    borderWidth: 'border.width',
-    borderRadius: 'border.radius.200',
-    paddingBlock: 'space.150',
-    paddingInline: 'space.200',
-  }),
-  success: xcss({
-    width: '100%',
-    minWidth: '170px',
-    backgroundColor: 'elevation.surface.raised',
-    boxShadow: 'elevation.shadow.raised',
-    borderColor: 'color.border.success',
-    borderStyle: 'solid',
-    borderWidth: 'border.width',
-    borderRadius: 'border.radius.200',
-    paddingBlock: 'space.150',
-    paddingInline: 'space.200',
-  }),
-  information: xcss({
-    width: '100%',
-    minWidth: '170px',
-    backgroundColor: 'elevation.surface.raised',
-    boxShadow: 'elevation.shadow.raised',
-    borderColor: 'color.border.information',
-    borderStyle: 'solid',
-    borderWidth: 'border.width',
-    borderRadius: 'border.radius.200',
-    paddingBlock: 'space.150',
-    paddingInline: 'space.200',
-  }),
+  warning: metricStyles('warning'),
+  danger: metricStyles('danger'),
+  success: metricStyles('success'),
+  information: metricStyles('information'),
 };
+
+export const queueStyle = xcss({
+  width: '100%',
+  backgroundColor: 'elevation.surface.sunken',
+  borderRadius: 'border.radius.100',
+  padding: 'space.150',
+});
 
 export const expandedActionRowStyle = xcss({
   width: '100%',
@@ -192,15 +160,10 @@ export const expandedActionRowStyle = xcss({
   paddingInline: 'space.150',
 });
 
-export const tableCardStyle = xcss({
+export const tablePanelStyle = xcss({
   width: '100%',
-  backgroundColor: 'elevation.surface',
-  boxShadow: 'elevation.shadow.raised',
-  borderColor: 'color.border',
-  borderStyle: 'solid',
-  borderWidth: 'border.width',
-  borderRadius: 'border.radius.200',
-  padding: 'space.200',
+  minWidth: '0px',
+  paddingTop: 'space.150',
 });
 
 export const verdictCardStyles = {

@@ -6,7 +6,7 @@
  *
  * Key guarantees:
  *   - Eliminates duplicate `jira:projectPage` header; uses compact context bar.
- *   - Equal-width elevated KPI cards (`grow="fill"`) with semantic accents.
+ *   - Equal-width pressable KPI pairs with semantic accents.
  *   - Defaults to `Needs attention` queue and persists filter across returns.
  *   - Responsive 4-column queue table (`Failure class`, `Status & Due`,
  *     `Next step` with `maxLines={2}`, `Issue`) that avoids narrow crushing
@@ -30,9 +30,14 @@ import ForgeReconciler, {
   Link,
   LinkButton,
   Lozenge,
+  Pressable,
   SectionMessage,
   Spinner,
   Stack,
+  Tab,
+  TabList,
+  TabPanel,
+  Tabs,
   Tag,
   Text,
   Tooltip,
@@ -45,14 +50,11 @@ import {
   kpiCardStyles,
   pageContainerStyle,
   sunkenBoxStyle,
-  tableCardStyle,
+  metricPairStyle,
+  queueStyle,
+  tablePanelStyle,
 } from './components/ui-tokens.js';
-import {
-  EN,
-  formatActionCount,
-  formatClassCount,
-  formatIncidentCount,
-} from './i18n/en.js';
+import { EN } from './i18n/en.js';
 import {
   formatClockTimeInZone,
   getTodayDateInZone,
@@ -92,43 +94,43 @@ function saveFilterPreference(filterKey) {
 
 const DASHBOARD_HEAD = {
   cells: [
-    { key: 'class', content: EN.dashboard.tableHeaders.failureClass, width: 34 },
-    { key: 'statusDue', content: 'Status & Due', width: 24 },
-    { key: 'nextStep', content: EN.dashboard.tableHeaders.nextStep, width: 28 },
-    { key: 'action', content: EN.dashboard.tableHeaders.action, width: 14 },
+    { key: 'class', content: EN.dashboard.tableHeaders.failureClass, width: 31 },
+    { key: 'statusDue', content: EN.dashboard.statusDue, width: 25 },
+    { key: 'nextStep', content: EN.dashboard.tableHeaders.nextStep, width: 32 },
+    { key: 'action', content: EN.dashboard.tableHeaders.action, width: 12 },
   ],
 };
 
-function KpiTile({ label, count, unitText, tone = 'neutral', isActive, onSelect }) {
+const metricIcons = {
+  warning: <Icon glyph="status-warning" color="color.icon.warning" label="" />,
+  danger: <Icon glyph="status-error" color="color.icon.danger" label="" />,
+  success: <Icon glyph="status-success" color="color.icon.success" label="" />,
+  information: <Icon glyph="question-circle" color="color.icon.information" label="" />,
+};
+
+function KpiTile({ label, count, tone, isActive, onSelect }) {
+  const styles = kpiCardStyles[tone];
   return (
-    <Stack grow="fill">
-      <Box xcss={kpiCardStyles[tone] || kpiCardStyles.neutral}>
-        <Stack grow="fill" space="space.075">
-          <Inline spread="space-between" alignBlock="center" space="space.100">
-            <Text size="small" weight="semibold" color="color.text.subtle">
-              {label}
-            </Text>
-            {onSelect && (
-              <Button
-                appearance={isActive ? 'primary' : 'subtle'}
-                spacing="compact"
-                onClick={onSelect}
-              >
-                {isActive ? 'Active' : 'Filter'}
-              </Button>
-            )}
-          </Inline>
-          <Inline space="space.100" alignBlock="baseline">
-            <Heading size="large" as="h3">
-              {String(count)}
-            </Heading>
+    <Pressable
+      xcss={isActive ? styles.selected : styles.base}
+      isDisabled={!onSelect}
+      onClick={onSelect}
+    >
+      <Stack grow="fill" space="space.075">
+        <Text weight="semibold">{label}</Text>
+        <Inline spread="space-between" alignBlock="center" space="space.050" shouldWrap>
+          <Inline space="space.075" alignBlock="baseline">
+            <Heading size="large" as="h3">{String(count)}</Heading>
             <Text size="small" color="color.text.subtle">
-              {unitText}
+              {EN.dashboard.unit(count, tone === 'information')}
             </Text>
           </Inline>
-        </Stack>
-      </Box>
-    </Stack>
+          <Box xcss={styles.icon}>
+            {metricIcons[tone]}
+          </Box>
+        </Inline>
+      </Stack>
+    </Pressable>
   );
 }
 
@@ -184,9 +186,9 @@ const App = () => {
       setLoading(true);
       setError('');
       try {
-        const res = await invoke('getDashboardData', {
+        const res = /** @type {{status: string, classes?: object[]}} */ (await invoke('getDashboardData', {
           timeZone: jiraTimeZone || undefined,
-        });
+        }));
         if (reqId !== loadReqIdRef.current) return;
         setData(res);
         setLastUpdatedLabel(formatClockTimeInZone(effectiveTz));
@@ -331,10 +333,10 @@ const App = () => {
           key: 'class',
           content: (
             <Stack space="space.050">
-              <Text weight="bold">{cls.name}</Text>
+              <Text weight="semibold">{cls.name}</Text>
               <Inline space="space.050" alignBlock="center" shouldWrap>
                 {(cls.components || []).map((comp) => (
-                  <Tag key={comp} text={comp} color="blueLight" />
+                  <Tag key={comp} text={comp} />
                 ))}
                 {requiredControls > 1 && (
                   <Lozenge appearance="default">
@@ -364,7 +366,7 @@ const App = () => {
           content: (
             <Stack space="space.050">
               <Inline space="space.050" alignBlock="center" shouldWrap>
-                <Lozenge appearance={visuals.lozengeAppearance} isBold>
+                <Lozenge appearance={visuals.lozengeAppearance}>
                   {cls.wording}
                 </Lozenge>
                 {cls.sourceLabel && <Lozenge appearance="default">{cls.sourceLabel}</Lozenge>}
@@ -372,9 +374,9 @@ const App = () => {
               {cls.restricted ? (
                 <Lozenge appearance="default">{EN.dashboard.dueRestricted}</Lozenge>
               ) : cls.overdueSince ? (
-                <Lozenge appearance="removed" isBold>
+                <Text size="small" color="color.text.danger">
                   {EN.dashboard.dueOverdue(cls.overdueSince)}
-                </Lozenge>
+                </Text>
               ) : (
                 <Text size="small" color="color.text.subtle">
                   {EN.dashboard.dueNone}
@@ -388,9 +390,11 @@ const App = () => {
           content: (
             <Stack space="space.050">
               <Text weight="semibold">{cls.nextStepLabel}</Text>
-              <Text size="small" color="color.text.subtle" maxLines={2}>
-                {cls.topReason}
-              </Text>
+              <Tooltip content={cls.topReason}>
+                <Text size="small" color="color.text.subtle" maxLines={2}>
+                  {cls.topReason}
+                </Text>
+              </Tooltip>
             </Stack>
           ),
         },
@@ -401,10 +405,10 @@ const App = () => {
               <LinkButton
                 href={cls.primaryIssueUrl}
                 target="_blank"
-                appearance="default"
+                appearance="link"
                 spacing="compact"
               >
-                {EN.app.openInJira(cls.primaryIssueKey)}
+                {cls.primaryIssueKey} ↗
               </LinkButton>
             ) : (
               <Text size="small" color="color.text.subtle">
@@ -416,22 +420,137 @@ const App = () => {
     };
   });
 
+  const renderQueue = () => (
+    <Box xcss={tablePanelStyle}>
+      <Stack grow="fill" space="space.150">
+        {viewState === 'all_clear' ? (
+          <EmptyState
+            header={EN.dashboard.states.allClearTitle}
+            description={EN.dashboard.states.allClearBody(metrics.totalClasses)}
+            primaryAction={
+              <Button appearance="default" onClick={() => updateFilter('all')}>
+                {EN.dashboard.states.allClearAction}
+              </Button>
+            }
+          />
+        ) : viewState === 'none_need_attention' ? (
+          <EmptyState
+            header={EN.dashboard.states.noneNeedAttentionTitle}
+            description={EN.dashboard.states.noneNeedAttentionBody(
+              metrics.totalClasses,
+              metrics.observingClasses,
+              metrics.verifiedClasses,
+            )}
+            primaryAction={
+              <Button appearance="default" onClick={() => updateFilter('all')}>
+                {EN.dashboard.states.noneNeedAttentionAction}
+              </Button>
+            }
+          />
+        ) : viewState === 'filter_empty' ? (
+          <EmptyState
+            header={EN.dashboard.states.filterEmptyTitle}
+            description={EN.dashboard.states.filterEmptyBody(
+              EN.dashboard.filters[filter] || filter,
+            )}
+            primaryAction={
+              <Button appearance="primary" onClick={() => updateFilter('all')}>
+                {EN.dashboard.states.filterEmptyAction}
+              </Button>
+            }
+          />
+        ) : (
+          <DynamicTable head={DASHBOARD_HEAD} rows={tableRows} />
+        )}
+
+        {/* Expanded Multi-Action Breakdown Panels (per-action unit) */}
+        {expandedClasses.map((cls) => (
+          <Box key={`expanded-${cls.classId}`} xcss={sunkenBoxStyle}>
+            <Stack grow="fill" space="space.100">
+              <Inline spread="space-between" alignBlock="center" shouldWrap>
+                <Text weight="bold">
+                  {`${cls.name} — ${EN.dashboard.expandedHeading(cls.actions.length)}`}
+                </Text>
+                <Button
+                  appearance="subtle"
+                  spacing="compact"
+                  onClick={() => toggleExpandClass(cls.classId)}
+                >
+                  {EN.dashboard.hideActions(cls.actions.length)}
+                </Button>
+              </Inline>
+
+              {cls.actions.map((act) => (
+                <Box key={act.key} xcss={expandedActionRowStyle}>
+                  <Inline spread="space-between" alignBlock="center" shouldWrap>
+                    <Stack space="space.025">
+                      <Inline space="space.075" alignBlock="center" shouldWrap>
+                        <Code>{act.key}</Code>
+                        <Text weight="semibold">{act.summary}</Text>
+                      </Inline>
+                      <Inline space="space.100" alignBlock="center" shouldWrap>
+                        <Lozenge
+                          appearance={
+                            act.nextStep === 'viewEvidence'
+                              ? 'success'
+                              : act.nextStep === 'reviewRecurrence'
+                                ? 'removed'
+                                : 'moved'
+                          }
+                        >
+                          {EN.dashboard.nextStepLabels[act.nextStep] || act.nextStep}
+                        </Lozenge>
+                        {act.overdueSince ? (
+                          <Lozenge appearance="removed">
+                            {EN.dashboard.dueOverdue(act.overdueSince)}
+                          </Lozenge>
+                        ) : (
+                          <Text size="small" color="color.text.subtle">
+                            {EN.dashboard.dueNone}
+                          </Text>
+                        )}
+                      </Inline>
+                    </Stack>
+
+                    {act.url && (
+                      <LinkButton
+                        href={act.url}
+                        target="_blank"
+                        appearance="subtle"
+                        spacing="compact"
+                      >
+                        {EN.app.openInJira(act.key)}
+                      </LinkButton>
+                    )}
+                  </Inline>
+                </Box>
+              ))}
+            </Stack>
+          </Box>
+        ))}
+      </Stack>
+    </Box>
+  );
+
   return (
     <Box xcss={pageContainerStyle}>
       <Stack grow="fill" space="space.200">
         {/* Compact Enterprise Context Bar (Jira projectPage already renders "Learning Debt" title) */}
         <Inline spread="space-between" alignBlock="center" shouldWrap>
           <Inline space="space.100" alignBlock="center" shouldWrap>
-            <Lozenge appearance="inprogress" isBold>
+            <Lozenge appearance="inprogress">
               {projectKey}
             </Lozenge>
             <Tooltip content={EN.panel.principleTooltip}>
               <Lozenge appearance="default">{EN.app.principleBadge}</Lozenge>
             </Tooltip>
             {lastUpdatedLabel && (
-              <Text size="small" color="color.text.subtle">
-                {EN.dashboard.updatedAt(lastUpdatedLabel)}
-              </Text>
+              <Inline space="space.050" alignBlock="center">
+                <Icon glyph="clock" size="small" color="color.icon.subtle" label="" />
+                <Text size="small" color="color.text.subtle">
+                  {EN.dashboard.updatedAt(lastUpdatedLabel)}
+                </Text>
+              </Inline>
             )}
           </Inline>
 
@@ -439,7 +558,7 @@ const App = () => {
             {/* Structural slot reserved for future Export (UX-04A / UX-09A) */}
             <Button
               appearance="default"
-              spacing="compact"
+              iconBefore="refresh"
               isDisabled={loading}
               onClick={() => loadData({ isManualRefresh: true })}
             >
@@ -472,49 +591,48 @@ const App = () => {
           </SectionMessage>
         )}
 
-        {/* Symmetric, Elevated Class-Scoped KPI Strip */}
         <Inline space="space.150" shouldWrap>
-          <KpiTile
-            label={EN.dashboard.kpis.needsAttention}
-            count={metrics.needsAttentionClasses}
-            unitText={formatClassCount(metrics.needsAttentionClasses)}
-            tone={metrics.needsAttentionClasses > 0 ? 'warning' : 'neutral'}
-            isActive={filter === 'needs_attention'}
-            onSelect={() => updateFilter('needs_attention')}
-          />
-          <KpiTile
-            label={EN.dashboard.kpis.challenged}
-            count={metrics.challengedClasses}
-            unitText={formatClassCount(metrics.challengedClasses)}
-            tone={metrics.challengedClasses > 0 ? 'danger' : 'neutral'}
-            isActive={filter === 'challenged'}
-            onSelect={() => updateFilter('challenged')}
-          />
-          <KpiTile
-            label={EN.dashboard.kpis.verified}
-            count={metrics.verifiedClasses}
-            unitText={formatClassCount(metrics.verifiedClasses)}
-            tone={metrics.verifiedClasses > 0 ? 'success' : 'neutral'}
-            isActive={filter === 'verified'}
-            onSelect={() => updateFilter('verified')}
-          />
-          <KpiTile
-            label={EN.dashboard.kpis.unclassified}
-            count={metrics.unclassifiedIncidents}
-            unitText={formatIncidentCount(metrics.unclassifiedIncidents)}
-            tone={metrics.unclassifiedIncidents > 0 ? 'information' : 'neutral'}
-            isActive={showUnclassified}
-            onSelect={
-              unconfirmedIncidents.length > 0
-                ? () => setShowUnclassified((prev) => !prev)
-                : undefined
-            }
-          />
+          <Box xcss={metricPairStyle}>
+            <Inline space="space.150">
+              <KpiTile
+                label={EN.dashboard.kpis.needsAttention}
+                count={metrics.needsAttentionClasses}
+                tone="warning"
+                isActive={filter === 'needs_attention'}
+                onSelect={() => updateFilter('needs_attention')}
+              />
+              <KpiTile
+                label={EN.dashboard.kpis.challenged}
+                count={metrics.challengedClasses}
+                tone="danger"
+                isActive={filter === 'challenged'}
+                onSelect={() => updateFilter('challenged')}
+              />
+            </Inline>
+          </Box>
+          <Box xcss={metricPairStyle}>
+            <Inline space="space.150">
+              <KpiTile
+                label={EN.dashboard.kpis.verified}
+                count={metrics.verifiedClasses}
+                tone="success"
+                isActive={filter === 'verified'}
+                onSelect={() => updateFilter('verified')}
+              />
+              <KpiTile
+                label={EN.dashboard.kpis.unclassified}
+                count={metrics.unclassifiedIncidents}
+                tone="information"
+                isActive={showUnclassified}
+                onSelect={unconfirmedIncidents.length ? () => setShowUnclassified(prev => !prev) : undefined}
+              />
+            </Inline>
+          </Box>
         </Inline>
 
         {/* First-time Empty vs Active Queue Table */}
         {viewState === 'first_time_empty' ? (
-          <Box xcss={tableCardStyle}>
+          <Box>
             <EmptyState
               header={EN.dashboard.states.firstTimeTitle}
               description={EN.dashboard.states.firstTimeBody}
@@ -526,159 +644,48 @@ const App = () => {
             />
           </Box>
         ) : (
-          <Box xcss={tableCardStyle}>
-            <Stack grow="fill" space="space.150">
-              <Stack grow="fill" space="space.075">
-                <Inline space="space.075" shouldWrap>
-                  {filterButtons.map((btn) => (
-                    <Button
-                      key={btn.key}
-                      appearance={filter === btn.key ? 'primary' : 'subtle'}
-                      spacing="compact"
-                      onClick={() => updateFilter(btn.key)}
-                    >
-                      {`${btn.label} (${formatClassCount(btn.count)})`}
-                    </Button>
-                  ))}
-                </Inline>
-
-                <Inline space="space.075" alignBlock="center">
-                  <Icon
-                    glyph="status-information"
-                    color="color.icon.subtle"
-                    size="small"
-                    label=""
-                  />
-                  <Text size="small" color="color.text.subtle">
-                    {EN.dashboard.rankingLegend}
-                  </Text>
-                </Inline>
-              </Stack>
-
-              {viewState === 'all_clear' ? (
-                <EmptyState
-                  header={EN.dashboard.states.allClearTitle}
-                  description={EN.dashboard.states.allClearBody(metrics.totalClasses)}
-                  primaryAction={
-                    <Button appearance="default" onClick={() => updateFilter('all')}>
-                      {EN.dashboard.states.allClearAction}
-                    </Button>
-                  }
-                />
-              ) : viewState === 'none_need_attention' ? (
-                <EmptyState
-                  header={EN.dashboard.states.noneNeedAttentionTitle}
-                  description={EN.dashboard.states.noneNeedAttentionBody(
-                    metrics.totalClasses,
-                    metrics.observingClasses,
-                    metrics.verifiedClasses,
-                  )}
-                  primaryAction={
-                    <Button appearance="default" onClick={() => updateFilter('all')}>
-                      {EN.dashboard.states.noneNeedAttentionAction}
-                    </Button>
-                  }
-                />
-              ) : viewState === 'filter_empty' ? (
-                <EmptyState
-                  header={EN.dashboard.states.filterEmptyTitle}
-                  description={EN.dashboard.states.filterEmptyBody(
-                    EN.dashboard.filters[filter] || filter,
-                  )}
-                  primaryAction={
-                    <Button appearance="primary" onClick={() => updateFilter('all')}>
-                      {EN.dashboard.states.filterEmptyAction}
-                    </Button>
-                  }
-                />
-              ) : (
-                <DynamicTable head={DASHBOARD_HEAD} rows={tableRows} />
-              )}
-
-              {/* Expanded Multi-Action Breakdown Panels (per-action unit) */}
-              {expandedClasses.map((cls) => (
-                <Box key={`expanded-${cls.classId}`} xcss={sunkenBoxStyle}>
-                  <Stack grow="fill" space="space.100">
-                    <Inline spread="space-between" alignBlock="center" shouldWrap>
-                      <Text weight="bold">
-                        {`${cls.name} — ${EN.dashboard.expandedHeading(cls.actions.length)}`}
-                      </Text>
-                      <Button
-                        appearance="subtle"
-                        spacing="compact"
-                        onClick={() => toggleExpandClass(cls.classId)}
-                      >
-                        {EN.dashboard.hideActions(cls.actions.length)}
-                      </Button>
-                    </Inline>
-
-                    {cls.actions.map((act) => (
-                      <Box key={act.key} xcss={expandedActionRowStyle}>
-                        <Inline spread="space-between" alignBlock="center" shouldWrap>
-                          <Stack space="space.025">
-                            <Inline space="space.075" alignBlock="center" shouldWrap>
-                              <Code>{act.key}</Code>
-                              <Text weight="semibold">{act.summary}</Text>
-                            </Inline>
-                            <Inline space="space.100" alignBlock="center" shouldWrap>
-                              <Lozenge
-                                appearance={
-                                  act.nextStep === 'viewEvidence'
-                                    ? 'success'
-                                    : act.nextStep === 'reviewRecurrence'
-                                      ? 'removed'
-                                      : 'moved'
-                                }
-                              >
-                                {EN.dashboard.nextStepLabels[act.nextStep] || act.nextStep}
-                              </Lozenge>
-                              {act.overdueSince ? (
-                                <Lozenge appearance="removed">
-                                  {EN.dashboard.dueOverdue(act.overdueSince)}
-                                </Lozenge>
-                              ) : (
-                                <Text size="small" color="color.text.subtle">
-                                  {EN.dashboard.dueNone}
-                                </Text>
-                              )}
-                            </Inline>
-                          </Stack>
-
-                          {act.url && (
-                            <LinkButton
-                              href={act.url}
-                              target="_blank"
-                              appearance="subtle"
-                              spacing="compact"
-                            >
-                              {EN.app.openInJira(act.key)}
-                            </LinkButton>
-                          )}
-                        </Inline>
-                      </Box>
-                    ))}
-                  </Stack>
-                </Box>
+          <Stack grow="fill" space="space.050">
+            <Inline spread="space-between" alignBlock="center" shouldWrap>
+              <Heading as="h2" size="medium">{EN.dashboard.classesTitle}</Heading>
+              <Tooltip content={EN.dashboard.rankingLegend}>
+                <Button appearance="subtle" spacing="compact" iconAfter="info">
+                  {EN.dashboard.sortOrder}
+                </Button>
+              </Tooltip>
+            </Inline>
+            <Tabs
+              id="learning-debt-classes"
+              selected={VALID_FILTERS.indexOf(filter)}
+              onChange={(index) => updateFilter(VALID_FILTERS[index])}
+            >
+              <TabList>
+                {filterButtons.map(btn => (
+                  <Tab key={btn.key}>{btn.label} <Badge>{btn.count}</Badge></Tab>
+                ))}
+              </TabList>
+              {filterButtons.map(btn => (
+                <TabPanel key={btn.key}>
+                  {filter === btn.key ? renderQueue() : null}
+                </TabPanel>
               ))}
-            </Stack>
-          </Box>
+            </Tabs>
+          </Stack>
         )}
 
-        {/* Collapsible Unclassified Incidents Drawer */}
+        {/* The incident drawer is independent of the failure-class filter. */}
         {unconfirmedIncidents.length > 0 && (
-          <SectionMessage
-            appearance="information"
-            title={EN.dashboard.unclassifiedTitle(unconfirmedIncidents.length)}
-          >
+          <Box xcss={queueStyle}>
             <Stack grow="fill" space="space.100">
               <Inline spread="space-between" alignBlock="center" shouldWrap>
-                <Text size="small">
-                  Confirm a failure class inside each incident to track its postmortems and
-                  verification controls.
-                </Text>
+                <Inline space="space.100" alignBlock="center">
+                  <Icon glyph="question-circle" color="color.icon.information" label="" />
+                  <Text weight="semibold">{EN.dashboard.kpis.unclassified}</Text>
+                  <Badge appearance="primary">{unconfirmedIncidents.length}</Badge>
+                </Inline>
                 <Button
                   appearance="subtle"
                   spacing="compact"
+                  iconAfter={showUnclassified ? 'chevron-up' : 'chevron-down'}
                   onClick={() => setShowUnclassified((prev) => !prev)}
                 >
                   {showUnclassified
@@ -689,6 +696,7 @@ const App = () => {
 
               {showUnclassified && (
                 <Stack space="space.075">
+                  <Text color="color.text.subtle" size="small">{EN.dashboard.unclassifiedHint}</Text>
                   {unconfirmedIncidents.map((inc) => (
                     <Inline key={inc.key} space="space.100" alignBlock="center" shouldWrap>
                       <Badge>{inc.priority || 'Incident'}</Badge>
@@ -708,7 +716,7 @@ const App = () => {
                 </Stack>
               )}
             </Stack>
-          </SectionMessage>
+          </Box>
         )}
       </Stack>
     </Box>

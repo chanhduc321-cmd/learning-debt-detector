@@ -7,6 +7,7 @@
 
 /**
  * Maps deterministic rule engine statuses to semantic tone and UI Kit Lozenge appearances.
+ * @returns {{tone: string, lozengeAppearance: import('@forge/react').LozengeProps['appearance']}}
  */
 export function getStatusVisuals(status) {
   switch (status) {
