@@ -62,6 +62,7 @@ import {
 } from './components/ui-tokens.js';
 import { EN } from './i18n/en.js';
 import { resolveDisplayTimeZone } from './lib/datetime.js';
+import { clearPreview, panelPreviewKey, readPreview, savePreview } from './lib/panel-preview.js';
 import { derivePanelViewModel, isPendingWriteSynchronized } from './lib/panel-model.js';
 
 function isRenderableAccountId(accountId) {
@@ -80,6 +81,11 @@ function ActorDisplay({ accountId }) {
 
 const App = () => {
   const productContext = useProductContext();
+  const [bridgeContext, setBridgeContext] = useState(null);
+  const previewContext = productContext?.extension?.issue ? productContext : bridgeContext;
+  const previewKey = panelPreviewKey(previewContext);
+  const previewIssue = previewContext?.extension?.issue?.key;
+  const [preview, setPreview] = useState(null);
   const [bridgeTimezone, setBridgeTimezone] = useState(null);
   const [bridgeContextChecked, setBridgeContextChecked] = useState(false);
 
@@ -92,6 +98,7 @@ const App = () => {
     Promise.resolve(view.getContext())
       .then((ctx) => {
         if (!active) return;
+        setBridgeContext(ctx);
         if (ctx?.timezone) setBridgeTimezone(ctx.timezone);
         setBridgeContextChecked(true);
       })
@@ -133,11 +140,30 @@ const App = () => {
   const pendingWriteRef = useRef(null);
   pendingWriteRef.current = pendingWrite;
 
-  const loadPanel = useCallback(async () => {
+  // A late bridge context can unlock the tab preview without issuing a
+  // second resolver call. Always prefer the live model once it arrives.
+  const initialRead = useRef(true);
+  useEffect(() => {
+    if (initialRead.current && loading && !panelData && previewKey) {
+      const counts = readPreview(previewKey);
+      setPreview(counts ? { key: previewKey, counts } : null);
+    }
+  }, [previewKey, loading, panelData]);
+
+  useEffect(() => {
+    if (loading || !previewKey) return;
+    if (loadError || pendingWrite || panelData?.issue?.key !== previewIssue) {
+      clearPreview(previewKey);
+    } else {
+      savePreview(previewKey, panelData);
+    }
+  }, [previewKey, previewIssue, loading, loadError, pendingWrite, panelData]);
+
+  const loadPanel = useCallback(async (bypassCache = false) => {
     setLoading(true);
     setLoadError('');
     try {
-      const res = await invoke('getPanelData');
+      const res = await invoke('getPanelData', { bypassCache });
       const activePending = pendingWriteRef.current;
       if (activePending && !isPendingWriteSynchronized(activePending, res)) {
         setPanelData(res);
@@ -166,7 +192,7 @@ const App = () => {
     if (refreshing) return;
     setRefreshing(true);
     try {
-      const res = await invoke('getPanelData');
+      const res = await invoke('getPanelData', { bypassCache: true });
       if (!pendingWrite) {
         setPanelData(res);
         setActionBanner(null);
@@ -228,9 +254,12 @@ const App = () => {
   }, [pendingWrite, refreshing]);
 
   const handleRefreshAction = useCallback(() => {
+    initialRead.current = false;
+    setPreview(null);
+    clearPreview(previewKey);
     if (pendingWriteRef.current) return refreshPendingSync();
-    return loadPanel();
-  }, [loadPanel, refreshPendingSync]);
+    return loadPanel(true);
+  }, [loadPanel, refreshPendingSync, previewKey]);
 
   useEffect(() => {
     loadPanel();
@@ -239,10 +268,15 @@ const App = () => {
   if (loading && !panelData) {
     return (
       <Box xcss={panelRootStyle}>
-        <Inline space="space.100" alignBlock="center">
-          <Spinner size="small" />
-          <Text>{EN.app.loadingPanel}</Text>
-        </Inline>
+        <Stack space="space.100">
+          <Inline space="space.100" alignBlock="center">
+            <Spinner size="small" />
+            <Text>{EN.app.loadingPanel}</Text>
+          </Inline>
+          {preview && preview.key === previewKey && (
+            <Text size="small">{EN.app.previousPanel(preview.counts)}</Text>
+          )}
+        </Stack>
       </Box>
     );
   }
@@ -367,6 +401,7 @@ const App = () => {
   };
 
   const handleEvidenceSaved = (res, actionKey) => {
+    clearPreview(previewKey);
     setEvidenceModalOpen(false);
     const verdictStatus = res?.verdict?.status;
     if (!res?.data || verdictStatus === 'Refresh required') {
@@ -400,6 +435,7 @@ const App = () => {
   };
 
   const handleEvidenceRevoked = (res, revokedRecord) => {
+    clearPreview(previewKey);
     setRevokeTarget(null);
     const revokedKey = revokedRecord?.actionKey || null;
     setReplacementActionKey(revokedKey);
@@ -435,6 +471,7 @@ const App = () => {
   };
 
   const handleClassUpdated = (updated) => {
+    clearPreview(previewKey);
     setPanelData(updated);
     setEditingClass(false);
     setActionBanner(null);

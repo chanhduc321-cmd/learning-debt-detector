@@ -27,6 +27,11 @@ export const EN = {
     name: 'Learning Debt Detector',
     principleBadge: 'Done ≠ Verified',
     loadingPanel: 'Loading learning debt status...',
+    previousPanel: ({ incidents, documents, classes }) => 'Last check · ' + [
+      incidents != null && formatIncidentCount(incidents),
+      documents != null && formatCount(documents, 'document', 'documents'),
+      classes != null && formatCount(classes, 'suggested class', 'suggested classes'),
+    ].filter(Boolean).join(' · '),
     loadingDashboard: 'Loading Project Learning Debt Dashboard...',
     refreshPanel: 'Refresh panel',
     refreshDashboard: 'Refresh',

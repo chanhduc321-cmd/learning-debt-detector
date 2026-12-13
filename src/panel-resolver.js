@@ -31,8 +31,8 @@ import {
 const resolver = new Resolver();
 
 /** Loads and formats the complete view model for the Issue Panel. */
-async function buildPanelViewModel(issueKey, siteUrl = null, timings = {}) {
-  const ctx = await loadLearningContext(issueKey, siteUrl, { includeBody: false, timings });
+async function buildPanelViewModel(issueKey, siteUrl = null, timings = {}, cache = {}) {
+  const ctx = await loadLearningContext(issueKey, siteUrl, { includeBody: false, timings, ...cache });
   if (ctx.status !== 'ok') {
     return {
       status: ctx.status,
@@ -86,7 +86,10 @@ resolver.define('getPanelData', async (req) => {
   const start = Date.now();
   const timings = {};
   try {
-    return await buildPanelViewModel(issueKey, siteUrl, timings);
+    return await buildPanelViewModel(issueKey, siteUrl, timings, {
+      viewer: req.context?.accountId,
+      bypass: req.payload?.bypassCache === true,
+    });
   } finally {
     console.log('[panel:getPanelData]', JSON.stringify({ ...timings, totalMs: Date.now() - start }));
   }

@@ -10,7 +10,7 @@ const sdk = `
 `;
 const hooks = registerHooks({
   resolve(id, ctx, next) {
-    if (id === '@forge/kvs') return { shortCircuit: true, url: 'data:text/javascript,export const kvs = {}' };
+    if (id === '@forge/kvs') return { shortCircuit: true, url: 'data:text/javascript,export const kvs = {get: k => globalThis.spaceStore.get(k), set: (...args) => globalThis.spaceStore.set(...args)}' };
     if (id === '@forge/api') return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(sdk) };
     return next(id, ctx);
   },
@@ -184,7 +184,11 @@ for (const mode of ['panel', 'sparse', 'rovo']) {
       return Response.json({ ...metadata(id), body: { storage: { value: '<p>Excerpt</p>' } } });
     };
     t.after(() => { delete globalThis.projectPage; });
-    const ctx = await loadLearningContext('OPS-6', site, mode === 'rovo' ? undefined : { includeBody: false });
+    const store = new Map();
+    globalThis.spaceStore = store;
+    t.after(() => { delete globalThis.spaceStore; });
+    const options = { includeBody: false, viewer: 'viewer-1', timings: {} };
+    const ctx = await loadLearningContext('OPS-6', site, mode === 'rovo' ? undefined : options);
     if (mode === 'rovo') {
       assert.equal(bodies.length, PAGES.length);
       assert.equal(ctx.pages[0].excerpt, 'Excerpt');
@@ -204,6 +208,63 @@ for (const mode of ['panel', 'sparse', 'rovo']) {
     assert.equal(result.counts.postmortems, 1);
     assert.equal(result.counts.runbooks, 1);
     assert.ok(jira + confluence <= (mode === 'panel' ? 16 : 20));
+    if (mode !== 'panel') return;
+    assert.equal(options.timings.spaceCache, 'miss');
+    assert.equal(store.size, 1);
+    assert.deepEqual(Object.keys([...store.values()][0]).sort(), ['expiresAt', 'spaceId']);
+
+    // Give the fresh space listing time to finish while Jira searches. The
+    // warm path must still read every property and return the same model.
+    const original = globalThis.projectJira;
+    globalThis.projectJira = async (path, opts) => {
+      if (path.endsWith('/search/jql')) await new Promise(resolve => setImmediate(() => setImmediate(resolve)));
+      return original(path, opts);
+    };
+    async function reopen(expected, overrides = {}) {
+      jira = confluence = 0;
+      const timings = {};
+      const next = await loadLearningContext('OPS-6', site, { ...options, ...overrides, timings });
+      assert.equal(timings.spaceCache, expected);
+      assert.deepEqual(next, ctx);
+      assert.equal(jira, 9);
+      assert.equal(confluence, expected === 'hit' ? 6 : 7);
+    }
+    await reopen('hit');
+    // A warm hint cannot keep a document visible after permission loss.
+    const pageRequest = globalThis.projectPage;
+    globalThis.projectPage = () => new Response(null, { status: 403 });
+    const denied = await loadLearningContext('OPS-6', site, options);
+    assert.deepEqual(denied.pages.map(p => [p.status, p.url]), [['insufficient_access', null]]);
+    globalThis.projectPage = pageRequest;
+    await reopen('miss', { viewer: 'viewer-2' });
+    await reopen('bypass', { bypass: true });
+    for (const entry of store.values()) entry.expiresAt = Date.now() - 1;
+    await reopen('miss');
+    globalThis.spaceStore = { get() { throw Error('offline'); }, set() { throw Error('offline'); } };
+    await reopen('error');
+
+    // Optional timing experiment. The normal suite checks counts and data,
+    // since elapsed time varies by host and should not gate correctness.
+    if (process.env.LDD_PANEL_BENCH === '1') {
+      const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+      globalThis.spaceStore = {
+        async get(key) { await pause(10); return store.get(key); },
+        async set(key, value) { await pause(10); store.set(key, value); },
+      };
+      globalThis.projectJira = async (...args) => { await pause(30); return original(...args); };
+      globalThis.projectPage = async path => { await pause(30); return pageRequest(path); };
+      for (let pair = 1; pair <= 5; pair++) {
+        store.clear();
+        for (const open of ['cold', 'warm']) {
+          jira = confluence = 0;
+          const start = performance.now();
+          const next = await loadLearningContext('OPS-6', site, options);
+          const elapsed = Math.round(performance.now() - start);
+          assert.deepEqual(next, ctx);
+          t.diagnostic(`Pair ${pair} ${open} ${elapsed} ms, ${jira + confluence} product calls`);
+        }
+      }
+    }
   });
 }
 

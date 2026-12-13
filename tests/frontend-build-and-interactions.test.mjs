@@ -1067,3 +1067,62 @@ test('Dashboard keeps KPI selection, tabs and refresh in sync while incidents to
   assert.equal(tabs().selected, 3);
   assert.match(collectText(renderer.toJSON()), /timeout/);
 });
+
+test('Reopening a ticket previews counts only, then replaces them with a live result', async t => {
+  const storage = new Map();
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+  Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: {
+    getItem: key => storage.get(key), removeItem: key => storage.delete(key),
+    setItem: (key, value) => storage.set(key, value),
+  } });
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'sessionStorage', previous);
+    else delete globalThis.sessionStorage;
+  });
+  const productContext = {
+    cloudId: 'site', accountId: 'viewer', extension: { project: { key: 'PAY' }, issue: { key: 'PAY-1' } },
+  };
+  const first = await mountEntry('issue-panel.jsx', {
+    productContext, invoke: async () => CODEX_SAMPLES.multiAction,
+  });
+  first.unmount();
+  assert.equal(storage.size, 1);
+  const [key, raw] = [...storage.entries()][0];
+  const entry = JSON.parse(raw);
+  assert.deepEqual(Object.keys(entry).sort(), ['classes', 'documents', 'incidents', 'time']);
+  const { panelPreviewKey, readPreview } = await import('../src/frontend/lib/panel-preview.js');
+  for (const change of [{ cloudId: 'elsewhere' }, { accountId: 'other' },
+    { extension: { ...productContext.extension, issue: { key: 'PAY-2' } } },
+    { extension: { ...productContext.extension, project: { key: 'OTHER' } } }]) {
+    assert.equal(readPreview(panelPreviewKey({ ...productContext, ...change })), null);
+  }
+  for (const [age, expected] of [[31000, { classes: 1, documents: 0 }], [121000, { classes: 1 }], [301000, null]]) {
+    storage.set(key, JSON.stringify({ ...entry, time: Date.now() - age }));
+    assert.deepEqual(readPreview(key), expected);
+  }
+  storage.set(key, raw);
+  const live = Promise.withResolvers();
+  const requests = [];
+  const second = await mountEntry('issue-panel.jsx', {
+    productContext, invoke: async (name, payload) => {
+      if (name !== 'getPanelData') return {};
+      requests.push(payload);
+      return requests.length === 1 ? live.promise : CODEX_SAMPLES.multiAction;
+    },
+  });
+  assert.match(collectText(second.toJSON()), /Last check · 1 incident/);
+  assert.doesNotMatch(collectText(second.toJSON()), /Applied|Verified|PAY-2/);
+  await act(async () => {
+    live.resolve({ status: 'insufficient_access', message: 'Permission changed' });
+    await flush();
+  });
+  assert.equal(storage.size, 0);
+  assert.doesNotMatch(collectText(second.toJSON()), /Last check/);
+  await act(async () => {
+    findButton(second.root, 'Refresh panel').props.onClick();
+    await flush();
+  });
+  assert.deepEqual(requests, [{ bypassCache: false }, { bypassCache: true }]);
+  assert.match(collectText(second.toJSON()), /Applied/);
+  second.unmount();
+});

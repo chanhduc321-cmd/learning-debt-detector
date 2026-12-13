@@ -129,7 +129,8 @@ visible, refresh the issue before drawing a conclusion.
 ### Installation and local checks
 
 Existing installations need approval for the new `storage:app` scope.
-Forge KVS holds only a short-lived lock per action within one installation.
+Forge KVS holds a short-lived lock per action and the temporary Confluence
+space ID described below. Both are scoped to the installation.
 Both app entry points take the lock before reading and appending to Jira.
 The lock does not coordinate direct edits from Jira or other applications.
 Evidence remains in the Jira issue property and is read and written as the user.
@@ -153,6 +154,7 @@ Stripe fixture, excluding Forge storage and bridge traffic.
 | Scenario | Jira | Confluence | Total |
 | --- | ---: | ---: | ---: |
 | Panel with complete space listing | 9 | 7 | 16 |
+| Reopened panel when the fresh listing arrives before the linked page read | 9 | 6 | 15 |
 | Panel with IDs only, fetching missing page details | 9 | 11 | 20 |
 | Rovo with page excerpts | 9 | 11 | 20 |
 
@@ -160,3 +162,43 @@ The `[panel:getPanelData]` log reports resolver `totalMs` and individual
 stages. Some stages overlap. `linkedPagesWaitMs` measures only the remaining
 wait after prefetch. Measure click-to-result time separately in Jira to include
 Forge startup, bridge traffic and rendering.
+
+For an optional local comparison, set `LDD_PANEL_BENCH=1` in the environment
+and run the same T14 test file. It times five cold/warm pairs of
+`loadLearningContext` with 30 ms per simulated product request and 10 ms per
+KVS operation. Timing differences are diagnostic only.
+
+On 2026-12-13 with Node 24.22.3 the median was 191 ms cold and 158 ms warm.
+Four warm runs used 15 product calls and one used 16. These measurements
+cover the data loader with complete listing metadata, excluding rendering.
+
+#### Reopening an issue
+
+- For confirmed classes, the resolver remembers a Confluence space ID for
+  120 seconds. The KVS key hashes the viewer, site origin, project and class.
+  This lets another ticket in the same class start a fresh space listing
+  during Jira search. Only current links and viewer-authorized responses
+  contribute to the result. A changed space or a late listing can eliminate
+  the saving. An outdated hint can add a speculative request.
+- The resolver logs `spaceCache` as `hit`, `miss`, `bypass` or `error` when
+  eligible. A hit means the resolver reused a fresh prefetched listing or
+  page. Each eligible open normally adds one KVS read, and learning a space
+  adds one write. The T14 table excludes these operations.
+- Where the host allows session storage, a read-only **Last check** line
+  displays counts from the previous successful load while the current request
+  runs. The key includes site, account, project and ticket. Incident counts
+  expire after 30 seconds, document counts after two minutes and suggested
+  class counts after five minutes. The tab may retain expired entries until
+  the next read or session end. No evidence, names, links or verdicts are
+  in the preview. Without storage or a complete identity the spinner works alone.
+- Retry and manual refresh skip cached reads. Successful classification and
+  evidence writes rebuild the model directly. Pending writes, read failures
+  and restricted results clear the preview. The space ID never determines
+  membership, permissions or the verdict.
+
+To verify on Jira, compare ten opens of the same confirmed ticket per build
+with the same account. Record the first open separately, compare median and
+slowest click-to-result times, and check the resolver logs. Reopen within
+30 seconds, switch to a ticket in the same class and test a manual refresh.
+The request counts above come from mocks. Live timing and browser storage
+availability still need verification on the target site.

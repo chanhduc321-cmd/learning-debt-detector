@@ -8,6 +8,10 @@
 
 Panel gọi `getPanelData` khi khởi tạo. Backend đọc ticket và remote links song song, dùng lại kết quả cho các liên kết trùng trong cùng một lần tải. Frontend nhận một model hoàn chỉnh. Chỉ hiển thị kết luận sau khi resolver trả về. Giữ luồng chờ đồng bộ sau khi ghi hoặc thu hồi evidence. Xem [cách đo T14](./README.md#issue-panel-performance).
 
+- Khi mở lại trong cùng tab, nếu có `sessionStorage` và đủ site, tài khoản, project, ticket, dòng **Last check** có thể hiện số incident trong 30 giây, số tài liệu trong 2 phút và số lớp gợi ý trong 5 phút. Tính thời hạn từ lần tải thành công trước. Trong lúc chờ, các số này có thể đã cũ. Không hiện verdict hay nút thao tác từ cache.
+- Khi thiếu dữ liệu xem trước, giữ spinner. Kết quả mới thay thế toàn bộ phần chờ. Khi đọc lỗi, thiếu quyền hoặc chờ đồng bộ sau ghi, xóa bản xem trước. Sau khi thay đổi lớp hoặc evidence, chỉ lưu lại số đếm từ model mới đầy đủ.
+- `getPanelData` nhận tùy chọn `{ bypassCache: true }` khi thử lại hoặc refresh, kể cả refresh sau ghi. Không thay đổi response. KVS chỉ gợi ý space để đọc sớm bằng quyền người xem trong 2 phút. Ticket, lớp, evidence và trạng thái được đọc hoặc tính lại mỗi lần.
+
 ### Dữ liệu và thao tác
 
 - `getPanelData` giữ model cũ, thêm `nextStep` và `evidenceHistory[]`. Nếu status ngoài cùng khác ok, chỉ dùng message và trạng thái truy cập. Mẫu `multiAction`, `restricted`, `partial` minh họa ba trường hợp truy vấn trả được model.

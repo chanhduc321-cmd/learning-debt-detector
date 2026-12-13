@@ -13,6 +13,7 @@
  */
 
 import api, { route } from '@forge/api';
+import { createSpaceLookup } from './panel-space-cache.js';
 import { withEvidenceLock } from './evidence-lock.js';
 import { randomUUID } from 'node:crypto';
 import { evidenceId, queueRow, compareRows } from '../rules/ux.js';
@@ -469,7 +470,7 @@ export function classifyConfluenceDocType(title, meta) {
 
 // Per invocation only. Each queued job is one HTTP request, so concurrent
 // property reads also count toward the five-request ceiling.
-function createPanelPageLoader(siteOrigin) {
+function createPanelPageLoader(siteOrigin, scope) {
   const pending = new Map();
   const queue = [];
   let active = 0;
@@ -489,17 +490,24 @@ function createPanelPageLoader(siteOrigin) {
       pump();
     });
   }
-  return (ref, listedPage = null) => {
+  const list = id => read(route`/wiki/api/v2/spaces/${id}/pages?limit=25`);
+  const lookup = createSpaceLookup({ ...scope, origin: siteOrigin, list });
+  function pageLoader(ref, listedPage = null) {
     const id = String(ref.pageId);
     if (!pending.has(id)) {
-      const page = fetchConfluencePage(id, ref.title, ref.url, siteOrigin, { read, listedPage });
+      const page = fetchConfluencePage(id, ref.title, ref.url, siteOrigin, {
+        read, listedPage: listedPage ?? lookup?.page(id),
+      });
       // A prefetched page may fail before the Jira search finishes. The
       // consumer still awaits the original promise and sees the failure.
       page.catch(() => {});
       pending.set(id, page);
     }
     return pending.get(id);
-  };
+  }
+  pageLoader.list = lookup?.load ?? list;
+  pageLoader.finish = lookup?.finish;
+  return pageLoader;
 }
 
 /**
@@ -553,7 +561,7 @@ async function fetchConfluencePage(pageId, fallbackTitle, fallbackUrl, siteOrigi
     docType: classifyConfluenceDocType(page.title, meta),
     failureClassId: meta?.failureClassId || null,
     updatedAt: meta?.updatedAt || page.version?.createdAt || null,
-    excerpt: stripHtml(page.body?.storage?.value).slice(0, 2000),
+    excerpt: panel ? '' : stripHtml(page.body?.storage?.value).slice(0, 2000),
   };
 }
 
@@ -563,7 +571,7 @@ async function fetchConfluencePage(pageId, fallbackTitle, fallbackUrl, siteOrigi
  */
 async function findExtraPagesInSpace(spaceId, alreadyFetchedIds, targetClassId, siteOrigin, panelPage = null) {
   if (!spaceId) return [];
-  const listRes = await readJsonAsUser(
+  const listRes = panelPage ? await panelPage.list(spaceId) : await readJsonAsUser(
     'confluence',
     route`/wiki/api/v2/spaces/${spaceId}/pages?limit=25`,
   );
@@ -593,7 +601,7 @@ async function findExtraPagesInSpace(spaceId, alreadyFetchedIds, targetClassId, 
  * Loads the complete Jira + Confluence learning context for an issue key
  * using the current viewer's permissions.
  */
-export async function loadLearningContext(issueKey, siteUrl = null, { includeBody = true, timings = {} } = {}) {
+export async function loadLearningContext(issueKey, siteUrl = null, { includeBody = true, timings = {}, viewer, bypass = false } = {}) {
   async function measure(stage, work) {
     const start = Date.now();
     try {
@@ -632,7 +640,9 @@ export async function loadLearningContext(issueKey, siteUrl = null, { includeBod
     if (target.siteOrigin) target.url = target.siteOrigin + '/browse/' + target.key;
   }
 
-  const panelPage = includeBody ? null : createPanelPageLoader(target.siteOrigin);
+  const panelPage = includeBody ? null : createPanelPageLoader(target.siteOrigin, {
+    viewer, project: target.projectKey, classId: target.failureClass?.classId, timings, bypass,
+  });
   // Start linked pages as soon as the target links arrive, independently
   // of JQL pagination. Resolve the final page order from the link pool below.
   const targetReady = attachRemoteLinks(target, links).then(() => {
@@ -717,7 +727,7 @@ export async function loadLearningContext(issueKey, siteUrl = null, { includeBod
     inferredClassId,
     target.siteOrigin,
     panelPage,
-  ));
+  ).finally(() => panelPage?.finish?.()));
 
   const pages = [...linkedPages, ...extraPages];
 
