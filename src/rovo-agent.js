@@ -12,14 +12,35 @@
  *   3. `linkEvidence`          - Validates verification evidence through the
  *                                deterministic Rule Engine before persisting on
  *                                a Jira corrective action (`asUser()`).
+ *   4. `reviewTicketDiscussion` - Gives Rovo the visible Jira discussion to
+ *                                review from an SA or PM perspective.
  * -----------------------------------------------------------------------------
  */
 
 import {
   attachVerificationEvidence,
+  loadDiscussionContext,
   loadLearningContext,
 } from './services/atlassian-data.js';
+import { savedEvidenceStatus } from './rules/evidence-view.js';
 import { evaluateLearningStatus } from './rules/learning-rules.js';
+
+/** Rovo interprets the discussion. This action only retrieves its sources. */
+export async function reviewTicketDiscussion(payload) {
+  const issueKey = String(payload?.issueKey ?? '').trim().toUpperCase();
+  const perspective = String(payload?.perspective ?? '').trim().toLowerCase();
+  if (!/^[A-Z][A-Z0-9_]*-\d+$/.test(issueKey) || !['sa', 'pm'].includes(perspective)) {
+    return { status: 'invalid_input', message: 'Provide a Jira issue key and choose SA or PM.' };
+  }
+
+  try {
+    return { ...(await loadDiscussionContext(issueKey)), perspective };
+  } catch {
+    // Jira error bodies can include user content. Keep the retry response generic.
+    console.warn('[reviewTicketDiscussion] unable to read Jira discussion');
+    return { status: 'unavailable', message: 'Could not load the Jira discussion. Please try again.' };
+  }
+}
 
 /**
  * Rovo action: `get-learning-timeline`.
@@ -70,7 +91,10 @@ export async function getLearningTimeline(payload) {
     confirmationState: target.failureClass ? 'confirmed' : 'unconfirmed_awaiting_human',
     suggestedClasses,
     ruleEvaluation,
-    relatedIssues: confirmedRelated,
+    // Use permission-checked Confluence records below for all page citations.
+    // Only ruleEvaluation.acceptedEvidence is proof. Do not send revoked
+    // records, audit reasons or unrelated history to the agent.
+    relatedIssues: confirmedRelated.map(({ remoteLinks, evidence, ...issue }) => issue),
     candidateIssues,
     confluencePages: pages,
   };
@@ -167,33 +191,10 @@ export async function linkEvidence(payload) {
     };
   }
 
-  const ctx = await loadLearningContext(actionKey);
-  if (ctx.status !== 'ok') {
-    return {
-      accepted: false,
-      status: ctx.status,
-      reason: ctx.message || `Cannot access ${actionKey} under your permissions.`,
-    };
-  }
-
-  const currentEval = evaluateLearningStatus({
-    target: ctx.target,
-    relatedIssues: ctx.confirmedRelated,
-    pages: ctx.pages,
+  const outcome = await attachVerificationEvidence(actionKey, payload, {
+    issueKey: String(payload.issueKey || '').trim().toUpperCase(),
+    classId: payload.classId,
   });
-  const expectedControlId = ctx.target.controlId || currentEval.expectedControlId || null;
-
-  const outcome = await attachVerificationEvidence(
-    actionKey,
-    {
-      title: payload?.title,
-      url: payload?.url,
-      controlId: payload?.controlId,
-      result: payload?.result,
-      reviewer: payload?.reviewer,
-    },
-    expectedControlId,
-  );
 
   if (!outcome.accepted) {
     console.log(
@@ -202,20 +203,21 @@ export async function linkEvidence(payload) {
     return {
       accepted: false,
       actionKey,
-      expectedControlId,
       reason: outcome.reason,
     };
   }
 
-  const afterCtx = await loadLearningContext(actionKey);
-  const afterEval =
+  const afterCtx = await loadLearningContext(String(payload.issueKey).trim().toUpperCase())
+    .catch(() => ({ status: 'read_error' }));
+  const evaluation =
     afterCtx.status === 'ok'
       ? evaluateLearningStatus({
           target: afterCtx.target,
           relatedIssues: afterCtx.confirmedRelated,
           pages: afterCtx.pages,
         })
-      : currentEval;
+      : null;
+  const afterEval = savedEvidenceStatus(evaluation, actionKey, outcome.record);
 
   console.log(
     `[linkEvidence] accepted actionKey=${actionKey} newStatus="${afterEval.status}" elapsedMs=${Date.now() - startedAt}`,

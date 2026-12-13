@@ -3,7 +3,7 @@
  * -----------------------------------------------------------------------------
  * Forge backend resolver for the `jira:issuePanel` UI Kit 2 view.
  *
- * Exposes three resolver functions:
+ * Exposes read, write and permission handlers:
  *   - `getPanelData`   : loads Jira + Confluence context and runs the rule engine.
  *   - `confirmClass`   : records a human-confirmed failure class on the issue.
  *   - `submitEvidence` : validates verification evidence through the rule engine
@@ -13,8 +13,12 @@
  */
 
 import Resolver from '@forge/resolver';
+import { evidenceHistory, nextStep } from './rules/ux.js';
+import { evidenceOptions, savedEvidenceStatus } from './rules/evidence-view.js';
 import {
   attachVerificationEvidence,
+  editPermission,
+  revokeVerificationEvidence,
   clearFailureClass,
   confirmFailureClass,
   loadLearningContext,
@@ -27,8 +31,8 @@ import {
 const resolver = new Resolver();
 
 /** Loads and formats the complete view model for the Issue Panel. */
-async function buildPanelViewModel(issueKey, siteUrl = null) {
-  const ctx = await loadLearningContext(issueKey, siteUrl);
+async function buildPanelViewModel(issueKey, siteUrl = null, timings = {}, cache = {}) {
+  const ctx = await loadLearningContext(issueKey, siteUrl, { includeBody: false, timings, ...cache });
   if (ctx.status !== 'ok') {
     return {
       status: ctx.status,
@@ -39,6 +43,7 @@ async function buildPanelViewModel(issueKey, siteUrl = null) {
 
   const { target, confirmedRelated, pages, suggestedClasses } = ctx;
 
+  const start = Date.now();
   const ruleEvaluation = evaluateLearningStatus({
     target,
     relatedIssues: confirmedRelated,
@@ -51,6 +56,7 @@ async function buildPanelViewModel(issueKey, siteUrl = null) {
     pages,
   });
 
+  timings.rulesAndTimelineMs = Date.now() - start;
   return {
     status: 'ok',
     issue: {
@@ -64,7 +70,11 @@ async function buildPanelViewModel(issueKey, siteUrl = null) {
       controlId: target.controlId,
     },
     confirmationState: target.failureClass ? 'confirmed' : 'unconfirmed',
+    nextStep: !target.failureClass && !['Incomplete data', 'Insufficient access'].includes(ruleEvaluation.status)
+      ? 'confirmClass' : nextStep(ruleEvaluation),
+    evidenceHistory: evidenceHistory(target, confirmedRelated),
     suggestedClasses,
+    evidenceActions: evidenceOptions(target, confirmedRelated, ruleEvaluation.targetActionKey),
     ruleEvaluation,
     timeline,
   };
@@ -73,8 +83,16 @@ async function buildPanelViewModel(issueKey, siteUrl = null) {
 resolver.define('getPanelData', async (req) => {
   const issueKey = req.context?.extension?.issue?.key;
   const siteUrl = req.context?.siteUrl || null;
-  console.log(`[panel:getPanelData] issueKey=${issueKey}`);
-  return buildPanelViewModel(issueKey, siteUrl);
+  const start = Date.now();
+  const timings = {};
+  try {
+    return await buildPanelViewModel(issueKey, siteUrl, timings, {
+      viewer: req.context?.accountId,
+      bypass: req.payload?.bypassCache === true,
+    });
+  } finally {
+    console.log('[panel:getPanelData]', JSON.stringify({ ...timings, totalMs: Date.now() - start }));
+  }
 });
 
 resolver.define('confirmClass', async (req) => {
@@ -95,36 +113,46 @@ resolver.define('clearClass', async (req) => {
   return buildPanelViewModel(issueKey, siteUrl);
 });
 
-resolver.define('submitEvidence', async (req) => {
+resolver.define('getEditPermission', req =>
+  editPermission(req.payload?.actionKey || req.context?.extension?.issue?.key));
+
+resolver.define('submitEvidence', req => updateEvidence(req, false));
+resolver.define('revokeEvidence', req => updateEvidence(req, true));
+
+async function updateEvidence(req, revoke) {
   const issueKey = req.context?.extension?.issue?.key;
-  const { actionKey, title, url, controlId, result, reviewer, expectedControlId } =
-    req.payload || {};
-
-  const targetAction = actionKey || issueKey;
-  console.log(
-    `[panel:submitEvidence] issueKey=${issueKey} actionKey=${targetAction} ` +
-      `controlId=${controlId} expected=${expectedControlId} result=${result}`,
-  );
-
-  const outcome = await attachVerificationEvidence(
-    targetAction,
-    { title, url, controlId, result, reviewer },
-    expectedControlId || null,
-  );
+  const input = req.payload || {};
+  const change = revoke ? revokeVerificationEvidence : attachVerificationEvidence;
+  const outcome = await change(input.actionKey, input, {
+    issueKey,
+    classId: input.classId,
+  });
 
   if (!outcome.accepted) {
     return {
       accepted: false,
       reason: outcome.reason,
+      field: outcome.field || 'actionKey',
     };
   }
 
-  const data = await buildPanelViewModel(issueKey, req.context?.siteUrl || null);
+  // The PUT already succeeded. A refresh failure must not invite a retry.
+  const refreshed = await buildPanelViewModel(issueKey, req.context?.siteUrl || null)
+    .catch(() => null);
+  const data = refreshed?.status === 'ok' ? refreshed : null;
+  if (revoke) {
+    const visible = data?.evidenceHistory.some(ev => ev.actionKey === input.actionKey &&
+      ev.evidenceId === input.evidenceId && ev.revocation);
+    return { accepted: true, record: outcome.record, data: visible ? data : null,
+      refreshRequired: !visible };
+  }
+  const verdict = savedEvidenceStatus(data?.ruleEvaluation, input.actionKey, outcome.record);
   return {
     accepted: true,
     record: outcome.record,
+    verdict,
     data,
   };
-});
+}
 
 export const handler = resolver.getDefinitions();

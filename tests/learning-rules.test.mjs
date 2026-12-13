@@ -269,6 +269,7 @@ test('Evidence rejection: rejects wrong control, FAIL result, missing reviewer, 
 test('Evidence acceptance: accepts PASS matching control with reviewer and valid URL', () => {
   const ok = validateEvidenceSubmission(
     {
+      executedAt: '2025-01-01T00:00:00Z',
       title: 'Fault Injection #88 — Stripe 10s latency (PASS)',
       url: 'https://ci.example.com/fault-injection/88',
       controlId: 'stripe-circuit-breaker',

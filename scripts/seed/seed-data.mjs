@@ -460,14 +460,19 @@ export const PAGES = [
 export const DEMO_EVIDENCE = [
   {
     scene: 'reject',
+    runId: 'payment-service/412',
+    executedAt: new Date().toISOString(),
     title: 'CI Run #412 — Payment Service unit tests (PASS)',
     url: 'https://ci.example.com/runs/412',
     controlId: 'payment-request-validation',
     result: 'PASS',
+    reviewer: 'Engineering Lead',
     expected: 'Rejected: evidence targets a different control (payment-request-validation), not stripe-circuit-breaker.',
   },
   {
     scene: 'accept',
+    runId: 'payment-service/88',
+    executedAt: new Date().toISOString(),
     title: 'Fault Injection #88 — Stripe 10s latency: circuit breaker opens, no retry exhaustion (PASS)',
     url: 'https://ci.example.com/fault-injection/88',
     controlId: 'stripe-circuit-breaker',

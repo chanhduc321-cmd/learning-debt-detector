@@ -67,14 +67,21 @@ export function formatDisplayDate(val) {
 }
 
 /**
- * Checks whether a single evidence record verifies the expected control.
+ * Legacy records predate executedAt. Only those rows fall back to the old dates.
  */
-function isEvidenceAccepted(evidence, expectedControlId) {
-  if (!evidence) return false;
+function evidenceTime(ev) {
+  return ev.executedAt ?? ev.verifiedAt ?? ev.recordedAt;
+}
+
+function isEvidenceAccepted(evidence, action) {
+  if (evidence?.revocation) return false;
+  const expectedControlId = action.controlId;
+  if (evidence?.classId && evidence.classId !== action.failureClass?.classId) return false;
+  if (!evidence || !expectedControlId || !Number.isFinite(Date.parse(evidenceTime(evidence)))) return false;
   if (String(evidence.result || '').toUpperCase() !== 'PASS') return false;
   if (!String(evidence.reviewer || '').trim()) return false;
   if (!String(evidence.url || '').trim()) return false;
-  if (expectedControlId && evidence.controlId !== expectedControlId) return false;
+  if (evidence.controlId !== expectedControlId) return false;
   return true;
 }
 
@@ -94,37 +101,41 @@ export function validateEvidenceSubmission(input, expectedControlId) {
   const reviewer = String(input?.reviewer || '').trim();
 
   if (!title) {
-    return { accepted: false, reason: 'Evidence title is required.' };
+    return { accepted: false, field: 'title', reason: 'Evidence title is required.' };
   }
   if (!/^https?:\/\/\S+$/i.test(url)) {
     return {
       accepted: false,
-      reason: 'Evidence URL must be a valid http:// or https:// link.',
+      field: 'url', reason: 'Evidence URL must be a valid http:// or https:// link.',
     };
   }
   if (!reviewer) {
     return {
       accepted: false,
-      reason: 'A reviewer name is required to verify a control.',
+      field: 'reviewer', reason: 'A reviewer name is required to verify a control.',
     };
   }
   if (result !== 'PASS') {
     return {
       accepted: false,
-      reason: `Result is ${result || 'missing'}; only PASS results verify a control.`,
+      field: 'result', reason: `Result is ${result || 'missing'}; only PASS results verify a control.`,
     };
   }
-  if (expectedControlId && controlId !== expectedControlId) {
+  if (!expectedControlId) return { accepted: false, field: 'controlId', reason: 'This action has no configured control.' };
+  if (controlId !== expectedControlId) {
     return {
       accepted: false,
-      reason: `Evidence targets a different control (${controlId || 'none'}), not ${expectedControlId}.`,
+      field: 'controlId', reason: `Evidence targets a different control (${controlId || 'none'}), not ${expectedControlId}.`,
     };
   }
-  if (!controlId) {
-    return {
-      accepted: false,
-      reason: 'Control ID is required so verification is bound to a specific control.',
-    };
+
+  // A new link is not a new test. Never infer execution from submission time.
+  const executedAt = String(input.executedAt || '').trim();
+  const time = Date.parse(executedAt);
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/.test(executedAt) ||
+      !Number.isFinite(time) || time > Date.now() ||
+      new Date(executedAt.slice(0, 10)).toISOString().slice(0, 10) !== executedAt.slice(0, 10)) {
+    return { accepted: false, field: 'executedAt', reason: 'Enter the actual test execution time with a time zone, not a future time.' };
   }
 
   return {
@@ -135,6 +146,7 @@ export function validateEvidenceSubmission(input, expectedControlId) {
       controlId,
       result: 'PASS',
       reviewer,
+      executedAt: new Date(time).toISOString(),
       recordedAt: new Date().toISOString(),
     },
   };
@@ -160,60 +172,89 @@ export function evaluateLearningStatus({ target, relatedIssues = [], pages = [] 
   const doneActions = actions.filter((a) => a.statusCategory === 'done');
   const openActions = actions.filter((a) => a.statusCategory !== 'done');
 
-  const expectedControlId =
-    actions.find((a) => a.controlId)?.controlId || null;
-
-  // Prefer the viewed corrective action itself if on an action issue; otherwise
-  // the first Done action (or first open action).
-  const targetActionKey =
-    target?.status === 'ok' && target.kind === 'corrective-action'
-      ? target.key
-      : doneActions[0]?.key || actions[0]?.key || null;
-
-  const acceptedEvidence = [];
-  for (const action of actions) {
-    const actionControl = action.controlId || expectedControlId;
-    for (const ev of action.evidence || []) {
-      if (isEvidenceAccepted(ev, actionControl)) {
-        acceptedEvidence.push({ ...ev, actionKey: action.key });
-      }
-    }
+  // One required slot per distinct Done control. Missing IDs must not
+  // inherit proof from another action or disappear from the denominator.
+  const groups = new Map();
+  for (const action of [...doneActions].sort((a, b) => a.key.localeCompare(b.key))) {
+    const id = action.controlId || action;
+    if (!groups.has(id)) groups.set(id, []);
+    groups.get(id).push(action);
   }
 
-  const latestAcceptedEvidence =
-    [...acceptedEvidence]
-      .sort((a, b) =>
-        compareTimestamps(a.recordedAt || a.verifiedAt, b.recordedAt || b.verifiedAt),
-      )
-      .pop() || null;
-  const latestVerifiedAt =
-    latestAcceptedEvidence?.recordedAt || latestAcceptedEvidence?.verifiedAt || null;
-  const postVerificationRecurrences = latestVerifiedAt
-    ? incidents.filter((i) => isAfterTimestamp(i.occurredAt, latestVerifiedAt))
-    : [];
+  const acceptedEvidence = [];
+  const coverage = [];
+  for (const group of groups.values()) {
+    const { controlId, key } = group[0];
+    const records = [];
+    for (const action of group) {
+      for (const ev of action.evidence || []) {
+        if (isEvidenceAccepted(ev, action)) records.push({ ...ev, actionKey: action.key });
+      }
+    }
+    records.sort((a, b) => compareTimestamps(evidenceTime(a), evidenceTime(b)));
+    acceptedEvidence.push(...records);
+    const latest = records.at(-1);
+    // Equal instants cannot prove a retest came after a failure. Keep
+    // date-only legacy records at their original day precision.
+    const recurrences = latest ? incidents.filter(({ occurredAt }) => {
+      const testedAt = evidenceTime(latest);
+      if (hasTimeComponent(occurredAt) && hasTimeComponent(testedAt)) {
+        return compareTimestamps(occurredAt, testedAt) >= 0;
+      }
+      return isAfterTimestamp(occurredAt, testedAt);
+    }) : [];
+    coverage.push({ controlId, key, latest, recurrences, verified: !!latest && !recurrences.length });
+  }
+  const verifiedControls = coverage.filter(c => c.verified).length;
+  const challenged = coverage.find(c => c.recurrences.length);
+  const pending = coverage.filter(c => !c.verified);
+  // A fresh run for A must never clear a challenge for B.
+  const latestAcceptedEvidence = challenged?.latest || [...acceptedEvidence]
+    .sort((a, b) => compareTimestamps(evidenceTime(a), evidenceTime(b))).at(-1);
+  const latestVerifiedAt = latestAcceptedEvidence ? evidenceTime(latestAcceptedEvidence) : null;
+  const postVerificationRecurrences = challenged?.recurrences || [];
+  const selected = target?.kind === 'corrective-action'
+    ? (target.statusCategory === 'done' ? target : null)
+    : pending.find(c => c.controlId) || coverage[0];
+  const targetActionKey = selected?.key || null;
+  const expectedControlId = selected?.controlId || null;
 
   const accessiblePages = (pages || []).filter((p) => p.status === 'ok');
   const blockedPages = (pages || []).filter((p) => p.status === 'insufficient_access');
+  const erroredPages = (pages || []).filter((p) => p.status === 'read_error');
+  const blockedIssues = [
+    ...(relatedIssues || []).filter((i) => i?.status === 'insufficient_access'),
+    ...allIssues.filter((i) => i.propertyAccessDenied?.length > 0),
+  ];
+  const erroredIssues = [target, ...(relatedIssues || [])].filter(
+    (i) => i?.status === 'read_error' || i?.propertyReadErrors?.length > 0,
+  );
   const postmortems = accessiblePages.filter((p) => p.docType === 'postmortem');
   const runbooks = accessiblePages.filter((p) => p.docType === 'runbook');
 
-  // Core state machine: never let restricted access look like missing evidence.
+  // Core state machine: never let restricted access or read errors look like missing evidence.
   let status;
   let wording;
   let lozengeAppearance;
 
-  if (blockedPages.length > 0 && postmortems.length === 0) {
+  if (erroredIssues.length > 0 || erroredPages.length > 0) {
+    status = 'Incomplete data';
+    wording = 'Incomplete data · Some records could not be loaded (temporary error)';
+    lozengeAppearance = 'default';
+  } else if ((blockedPages.length > 0 && postmortems.length === 0) || blockedIssues.length > 0) {
     status = 'Insufficient access';
     wording = 'Insufficient access · Some linked records cannot be read with your permissions';
     lozengeAppearance = 'default';
   } else if (
     target?.status === 'ok' &&
-    target.kind === 'incident' &&
+    (target.kind === 'incident' || target.kind === 'unrelated') &&
     !target.failureClass &&
     relatedIssues.length === 0
   ) {
     status = 'Unconfirmed';
-    wording = 'Unconfirmed · Awaiting classification';
+    wording = target.kind === 'unrelated'
+      ? 'Outside the incident queue · Confirm a class to track this issue'
+      : 'Unconfirmed · Awaiting classification';
     lozengeAppearance = 'default';
   } else if (acceptedEvidence.length > 0 && postVerificationRecurrences.length > 0) {
     status = 'Challenged';
@@ -227,11 +268,11 @@ export function evaluateLearningStatus({ target, relatedIssues = [], pages = [] 
     status = 'Identified';
     wording = 'Lesson recorded · No action applied';
     lozengeAppearance = 'inprogress';
-  } else if (doneActions.length > 0 && acceptedEvidence.length === 0) {
+  } else if (pending.length > 0) {
     status = 'Applied';
     wording = 'Applied · Not verified';
     lozengeAppearance = 'moved';
-  } else if (acceptedEvidence.length > 0) {
+  } else if (coverage.length > 0 && verifiedControls === coverage.length) {
     status = 'Verified';
     wording = 'Verified · with evidence link';
     lozengeAppearance = 'success';
@@ -239,6 +280,10 @@ export function evaluateLearningStatus({ target, relatedIssues = [], pages = [] 
     status = 'Observing';
     wording = 'Single incident · No recurrence yet';
     lozengeAppearance = 'default';
+  }
+
+  if (coverage.length > 1) {
+    wording += ' · ' + verifiedControls + '/' + coverage.length + ' controls verified';
   }
 
   // Action Closure Prevent (T4.4): flag closed corrective actions with no
@@ -249,11 +294,8 @@ export function evaluateLearningStatus({ target, relatedIssues = [], pages = [] 
     target.kind === 'corrective-action' &&
     target.statusCategory === 'done'
   ) {
-    const ownControl = target.controlId || expectedControlId;
-    const hasOwnAccepted = (target.evidence || []).some((ev) =>
-      isEvidenceAccepted(ev, ownControl),
-    );
-    if (!hasOwnAccepted) {
+    const own = coverage.find(c => c.controlId && c.controlId === target.controlId);
+    if (!own?.latest) {
       actionClosureWarning = {
         badge: 'Done · Not verified',
         message:
@@ -290,10 +332,10 @@ export function evaluateLearningStatus({ target, relatedIssues = [], pages = [] 
     }
   }
 
-  if (doneActions.length > 0 && acceptedEvidence.length === 0) {
-    reasons.push(
-      `Corrective action(s) marked Done without verification evidence (${doneActions.map((a) => a.key).join(', ')})`,
-    );
+  for (const slot of pending) {
+    const label = slot.controlId || 'missing control ID';
+    reasons.push(slot.key + ' (' + label + '): ' +
+      (slot.latest ? 're-test after recurrence' : 'Done without verification evidence'));
   }
 
   if (openActions.length > 0) {
@@ -309,6 +351,33 @@ export function evaluateLearningStatus({ target, relatedIssues = [], pages = [] 
         `${label} was last updated ${formatDisplayDate(rb.updatedAt)}, before the postmortem (${formatDisplayDate(latestPostmortemDate)})`,
       );
     }
+  }
+
+  if (erroredIssues.length > 0) {
+    const affected = erroredIssues
+      .map((i) => {
+        if (i.propertyReadErrors?.length) {
+          const props = i.propertyReadErrors.map((e) => `${e.propKey} (HTTP ${e.httpStatus})`).join(', ');
+          return `${i.key}: ${props}`;
+        }
+        return i.key || 'issue';
+      })
+      .join('; ');
+    reasons.push(
+      `Temporary read error while loading Jira data (${affected}) — retry later; missing evidence is not assumed`,
+    );
+  }
+
+  if (erroredPages.length > 0) {
+    reasons.push(
+      `${erroredPages.length} linked Confluence page(s) could not be loaded due to a temporary error — retry later`,
+    );
+  }
+
+  if (blockedIssues.length > 0) {
+    reasons.push(
+      `${blockedIssues.length} linked Jira issue(s) could not be read under your permissions`,
+    );
   }
 
   if (blockedPages.length > 0) {
@@ -351,9 +420,12 @@ export function evaluateLearningStatus({ target, relatedIssues = [], pages = [] 
     expectedControlId,
     targetActionKey,
     acceptedEvidence,
+    controlCoverage: coverage.map(({ key, controlId, verified }) => ({ actionKey: key, controlId, verified })),
     actionClosureWarning,
     challengedInfo,
     counts: {
+      verifiedControls,
+      requiredControls: coverage.length,
       incidents: incidents.length,
       actions: actions.length,
       doneActions: doneActions.length,
@@ -361,7 +433,8 @@ export function evaluateLearningStatus({ target, relatedIssues = [], pages = [] 
       acceptedEvidence: acceptedEvidence.length,
       postmortems: postmortems.length,
       runbooks: runbooks.length,
-      insufficientAccess: blockedPages.length,
+      insufficientAccess: blockedPages.length + blockedIssues.length,
+      readErrors: erroredIssues.length + erroredPages.length,
     },
   };
 }
@@ -375,7 +448,36 @@ export function buildTimelineEvents({ target, relatedIssues = [], pages = [] }) 
   const events = [];
 
   for (const item of [target, ...relatedIssues]) {
-    if (!item || item.status !== 'ok' || seenKeys.has(item.key)) continue;
+    if (!item || seenKeys.has(item.key)) continue;
+    if (item.status === 'insufficient_access') {
+      seenKeys.add(item.key);
+      events.push({
+        date: '',
+        timestamp: '',
+        kind: 'insufficient_access',
+        keyOrId: item.key,
+        title: 'Restricted Jira issue',
+        url: null,
+        statusLabel: 'Insufficient access',
+        note: 'Cannot read under your permissions',
+      });
+      continue;
+    }
+    if (item.status === 'read_error') {
+      seenKeys.add(item.key);
+      events.push({
+        date: '',
+        timestamp: '',
+        kind: 'insufficient_access',
+        keyOrId: item.key,
+        title: 'Unavailable Jira issue',
+        url: null,
+        statusLabel: 'Read error',
+        note: 'Temporary error while loading issue',
+      });
+      continue;
+    }
+    if (item.status !== 'ok') continue;
     seenKeys.add(item.key);
 
     events.push({
@@ -396,10 +498,10 @@ export function buildTimelineEvents({ target, relatedIssues = [], pages = [] }) 
 
     if (item.kind === 'corrective-action') {
       for (const ev of item.evidence || []) {
-        if (isEvidenceAccepted(ev, item.controlId)) {
+        if (item.statusCategory === 'done' && isEvidenceAccepted(ev, item)) {
           events.push({
-            date: formatDisplayDate(ev.recordedAt),
-            timestamp: ev.recordedAt || '',
+            date: formatDisplayDate(evidenceTime(ev)),
+            timestamp: evidenceTime(ev) || '',
             kind: 'evidence',
             keyOrId: `${item.key} · Evidence`,
             title: ev.title,
@@ -420,20 +522,36 @@ export function buildTimelineEvents({ target, relatedIssues = [], pages = [] }) 
         timestamp: '',
         kind: 'insufficient_access',
         keyOrId: `Page ${page.pageId}`,
-        title: page.title || 'Restricted Confluence page',
-        url: page.url || null,
+        title: 'Restricted Confluence page',
+        url: null,
         statusLabel: 'Insufficient access',
         note: 'Cannot read under your permissions',
       });
       continue;
     }
+    if (page.status === 'read_error') {
+      events.push({
+        date: '',
+        timestamp: '',
+        kind: 'insufficient_access',
+        keyOrId: `Page ${page.pageId}`,
+        title: 'Unavailable Confluence page',
+        url: null,
+        statusLabel: 'Read error',
+        note: 'Temporary error while loading page',
+      });
+      continue;
+    }
 
+    const docType =
+      page.docType === 'runbook' || page.docType === 'postmortem' ? page.docType : 'unknown';
     const displayDate = formatDisplayDate(page.updatedAt);
     events.push({
       date: displayDate,
       timestamp: page.updatedAt || '',
-      kind: page.docType || 'postmortem',
-      keyOrId: page.docType === 'runbook' ? 'Runbook' : 'Postmortem',
+      kind: docType,
+      keyOrId:
+        docType === 'runbook' ? 'Runbook' : docType === 'postmortem' ? 'Postmortem' : 'Confluence',
       title: page.title,
       url: page.url || null,
       statusLabel: displayDate ? `Updated ${displayDate}` : 'Confluence',

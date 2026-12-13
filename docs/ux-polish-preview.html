@@ -1,0 +1,843 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Learning Debt Detector · UI Kit 2 Polish Preview (UI-UX-POLISH.md)</title>
+  <style>
+    :root {
+      --bg-jira: #F7F8F9;
+      --surface: #FFFFFF;
+      --surface-sunken: #F1F2F4;
+      --surface-raised: #FFFFFF;
+      --border: #DFE1E6;
+      --text: #172B4D;
+      --text-subtle: #44546F;
+      --text-subtlest: #626F86;
+      --brand: #0C66E4;
+      --brand-hover: #0055CC;
+      --brand-text: #FFFFFF;
+      --success: #22A06B;
+      --success-text: #216E4E;
+      --success-bg: #DCFFF1;
+      --warning: #E2B203;
+      --warning-text: #7F5F01;
+      --warning-bg: #FFF7D6;
+      --danger: #C9372C;
+      --danger-text: #AE2E24;
+      --danger-bg: #FFECEB;
+      --info: #1D7AFC;
+      --info-text: #0055CC;
+      --info-bg: #E9F2FF;
+      --neutral-bg: #F1F2F4;
+      --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen, Ubuntu, "Fira Sans", "Droid Sans", "Helvetica Neue", sans-serif;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    html[data-theme="dark"] {
+      --bg-jira: #101214;
+      --surface: #181A1D;
+      --surface-sunken: #101214;
+      --surface-raised: #22272B;
+      --border: #2C333A;
+      --text: #DEE4EA;
+      --text-subtle: #9FADBC;
+      --text-subtlest: #8C9BAB;
+      --brand: #1D7AFC;
+      --brand-hover: #388BFF;
+      --brand-text: #FFFFFF;
+      --success: #22A06B;
+      --success-text: #4BCE97;
+      --success-bg: #1C3329;
+      --warning: #E2B203;
+      --warning-text: #F5CD47;
+      --warning-bg: #332E1B;
+      --danger: #E2483D;
+      --danger-text: #FD9891;
+      --danger-bg: #42221F;
+      --info: #579DFF;
+      --info-text: #579DFF;
+      --info-bg: #1C2B41;
+      --neutral-bg: #24292E;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: var(--font);
+      background: var(--bg-jira);
+      color: var(--text);
+      font-size: 14px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .preview-bar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 20px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+    }
+    .preview-controls { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+
+    .ctrl-btn {
+      padding: 5px 10px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+      background: transparent;
+      color: var(--text-subtle);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .ctrl-btn:hover { background: var(--neutral-bg); color: var(--text); }
+    .ctrl-btn.active {
+      background: var(--info-bg);
+      color: var(--info-text);
+      border-color: var(--info);
+      font-weight: 600;
+    }
+
+    .stage {
+      max-width: 1120px;
+      margin: 24px auto;
+      padding: 0 20px 64px;
+    }
+
+    .jira-panel-shell {
+      max-width: 680px;
+      margin: 0 auto;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 20px 24px;
+    }
+
+    .panel-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 16px;
+    }
+    .panel-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 15px;
+      font-weight: 600;
+    }
+
+    .section-divider {
+      border: none;
+      border-top: 1px solid var(--border);
+      margin: 18px 0;
+    }
+
+    .lozenge {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+    .loz-warning { background: var(--warning-bg); color: var(--warning-text); }
+    .loz-danger  { background: var(--danger-bg); color: var(--danger-text); }
+    .loz-success { background: var(--success-bg); color: var(--success-text); }
+    .loz-info    { background: var(--info-bg); color: var(--info-text); }
+    .loz-neutral { background: var(--neutral-bg); color: var(--text-subtle); }
+
+    .info-tip {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--text-subtlest);
+      cursor: help;
+    }
+    .info-tip:hover::after {
+      content: attr(data-tip);
+      position: absolute;
+      right: 0;
+      top: 26px;
+      width: 240px;
+      padding: 8px 10px;
+      border-radius: 6px;
+      background: var(--surface-raised);
+      border: 1px solid var(--border);
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 400;
+      line-height: 1.4;
+      z-index: 10;
+      box-shadow: 0 6px 18px rgba(0,0,0,0.35);
+    }
+
+    .h-verdict { margin: 10px 0 4px; font-size: 20px; font-weight: 600; line-height: 1.25; }
+    .h-section { margin: 0; font-size: 15px; font-weight: 600; }
+    .text-body { font-size: 14px; color: var(--text-subtle); }
+    .text-meta { font-size: 12px; color: var(--text-subtlest); }
+
+    .metrics-row {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 16px;
+      margin-top: 16px;
+    }
+    .metric-label { font-size: 12px; color: var(--text-subtlest); margin-bottom: 4px; }
+    .metric-val { font-size: 24px; font-weight: 600; line-height: 1.15; }
+    .val-success { color: var(--success); }
+    .val-warning { color: #E56910; }
+    .val-danger  { color: var(--danger); }
+    .val-neutral { color: var(--text); }
+
+    /* Stepper / Learning progress */
+    .tracker-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      position: relative;
+      margin-top: 16px;
+    }
+    .tracker-step {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      position: relative;
+    }
+    .tracker-step::before,
+    .tracker-step::after {
+      content: "";
+      position: absolute;
+      top: 15px;
+      height: 0;
+      width: 50%;
+      border-top: 2px solid var(--border);
+      z-index: 0;
+    }
+    .tracker-step::before { left: 0; }
+    .tracker-step::after { right: 0; }
+    .tracker-step:first-child::before { display: none; }
+    .tracker-step:last-child::after { display: none; }
+
+    .tracker-step.line-solid-left::before { border-top: 2px solid var(--success); }
+    .tracker-step.line-solid-right::after { border-top: 2px solid var(--success); }
+    .tracker-step.line-dashed-left::before { border-top: 2px dashed var(--text-subtlest); }
+    .tracker-step.line-dashed-right::after { border-top: 2px dashed var(--text-subtlest); }
+
+    .tracker-circle {
+      position: relative;
+      z-index: 1;
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--surface);
+    }
+    .circle-done { background: var(--success); color: #FFFFFF; }
+    .circle-warn { background: var(--warning); color: #172B4D; }
+    .circle-danger { background: var(--danger); color: #FFFFFF; }
+    .circle-pending { background: var(--neutral-bg); border: 2px solid var(--border); color: var(--text-subtlest); font-size: 12px; font-weight: 700; }
+
+    .tracker-label {
+      margin-top: 8px;
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--text);
+    }
+    .tracker-sub {
+      font-size: 12px;
+      color: var(--text-subtlest);
+      margin-top: 2px;
+    }
+
+    /* Next Action Box */
+    .next-action-box {
+      background: var(--surface-sunken);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px 16px;
+      display: grid;
+      gap: 8px;
+    }
+    .next-action-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 14px;
+      font-weight: 600;
+    }
+    .cta-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-top: 4px;
+    }
+
+    .btn-primary {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 14px;
+      border-radius: 4px;
+      border: none;
+      background: var(--brand);
+      color: var(--brand-text);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-primary:hover { background: var(--brand-hover); }
+    .btn-subtle {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      background: transparent;
+      border: none;
+      color: var(--text-subtle);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      padding: 4px 8px;
+      border-radius: 4px;
+      text-decoration: none;
+    }
+    .btn-subtle:hover { background: var(--neutral-bg); color: var(--text); }
+
+    /* Vertical Connected Timeline (clean, collapsible when > 3 events) */
+    .timeline-list { display: grid; gap: 0; margin-top: 12px; }
+    .timeline-node {
+      display: grid;
+      grid-template-columns: 24px 1fr;
+      gap: 12px;
+      position: relative;
+      padding-bottom: 16px;
+    }
+    .timeline-node:last-child { padding-bottom: 0; }
+    .timeline-rail {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+    .timeline-stem {
+      flex: 1;
+      width: 1px;
+      background: var(--border);
+      margin-top: 4px;
+      min-height: 18px;
+    }
+    .timeline-node:last-child .timeline-stem { display: none; }
+    .tl-link {
+      color: var(--info-text);
+      text-decoration: none;
+      font-weight: 500;
+      font-size: 14px;
+      display: inline-block;
+      margin-top: 2px;
+    }
+    .tl-link:hover { text-decoration: underline; }
+    .tl-title-plain {
+      color: var(--text);
+      font-weight: 500;
+      font-size: 14px;
+      margin-top: 2px;
+    }
+    .tl-collapsed-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 0 14px 36px;
+    }
+
+    /* Expandable Details */
+    .detail-toggle {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 2px;
+      background: transparent;
+      border: none;
+      border-top: 1px solid var(--border);
+      color: var(--text-subtle);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .detail-toggle:hover { color: var(--text); }
+    .detail-body {
+      padding: 4px 2px 12px;
+      font-size: 13px;
+      color: var(--text-subtle);
+      display: grid;
+      gap: 6px;
+    }
+    code {
+      font-family: var(--mono);
+      font-size: 12px;
+      padding: 1px 5px;
+      border-radius: 3px;
+      background: var(--neutral-bg);
+      color: var(--text);
+    }
+
+    /* Dashboard */
+    .dash-shell { display: grid; gap: 20px; }
+    .dash-kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+    .dash-kpi {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px 16px;
+      display: grid;
+      gap: 4px;
+    }
+    .dash-table-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 16px 20px;
+    }
+    table { width: 100%; border-collapse: collapse; margin-top: 12px; }
+    th, td { text-align: left; padding: 12px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { font-size: 12px; color: var(--text-subtlest); font-weight: 600; }
+    tr:last-child td { border-bottom: none; }
+
+    @media (max-width: 720px) {
+      .dash-kpi-grid { grid-template-columns: repeat(2, 1fr); }
+    }
+  </style>
+</head>
+<body>
+  <div class="preview-bar">
+    <div style="display:flex; align-items:center; gap:8px;">
+      <strong style="font-size:13px;">Learning Debt · Polish Preview</strong>
+      <span class="lozenge loz-info">Crisp SVG Icons + Collapsible Timeline</span>
+    </div>
+    <div class="preview-controls">
+      <button class="ctrl-btn active" id="tab-panel" onclick="setView('panel')">Issue Panel</button>
+      <button class="ctrl-btn" id="tab-dash" onclick="setView('dashboard')">Project Dashboard</button>
+      <span style="color:var(--border);">|</span>
+      <button class="ctrl-btn" id="btn-theme" onclick="toggleTheme()">Theme: Dark</button>
+    </div>
+  </div>
+
+  <div class="stage">
+    <div id="panel-controls" style="max-width:680px; margin:0 auto 14px; display:flex; flex-wrap:wrap; gap:6px;"></div>
+    <div id="panel-view" class="jira-panel-shell"></div>
+    <div id="dashboard-view" class="dash-shell" style="display:none;"></div>
+  </div>
+
+  <script>
+    const ICONS = {
+      checkWhite: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`,
+      exclDark: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"><line x1="12" y1="6" x2="12" y2="14"/><circle cx="12" cy="18.5" r="1.2" fill="currentColor" stroke="none"/></svg>`,
+      shieldWarn: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#E56910" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>`,
+      shieldOk: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#22A06B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>`,
+      shieldDanger: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#E2483D" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>`,
+      doc: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text-subtle)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>`,
+      doneNode: `<svg width="16" height="16" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#22A06B"/><polyline points="16.5 8.5 10.5 14.5 7.5 11.5" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+      incidentNode: `<svg width="16" height="16" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#E2483D"/><line x1="12" y1="7" x2="12" y2="13" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/><circle cx="12" cy="16.8" r="1.2" fill="#fff"/></svg>`,
+      pendingRing: `<svg width="16" height="16" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="#E56910" stroke-width="2" stroke-dasharray="3.5 3.5"/></svg>`,
+      info: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>`,
+      plus: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>`,
+      chevRight: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>`,
+      chevDown: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>`,
+      appGlyph: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a7 7 0 0 0-7 7c0 2.5 1.3 4.7 3.3 6L9 19h6l.7-4c2-1.3 3.3-3.5 3.3-6a7 7 0 0 0-7-7z"/><line x1="9" y1="22" x2="15" y2="22"/></svg>`
+    };
+
+    const SCENARIOS = [
+      {
+        id: 'inc11',
+        tab: 'INC-11 · Not verified (2 events)',
+        badge: 'APPLIED · NOT VERIFIED',
+        badgeClass: 'loz-warning',
+        heading: "Done doesn't mean verified.",
+        sub: 'The corrective action is complete, but its effectiveness has not been verified.',
+        metrics: [
+          { label: 'Actions completed', val: '1/1', cls: 'val-success' },
+          { label: 'Verification', val: '0/1', cls: 'val-warning' },
+          { label: 'Documents', val: '1', cls: 'val-neutral' }
+        ],
+        steps: [
+          { label: 'Identified', sub: 'Complete', circle: 'circle-done', icon: ICONS.checkWhite, line: 'line-solid-right' },
+          { label: 'Applied', sub: 'Complete', circle: 'circle-done', icon: ICONS.checkWhite, line: 'line-solid-left line-dashed-right' },
+          { label: 'Verified', sub: 'Pending', circle: 'circle-warn', icon: ICONS.exclDark, line: 'line-dashed-left' }
+        ],
+        nextIcon: ICONS.shieldWarn,
+        nextTitle: 'Verification required',
+        nextBody: 'Attach a passing test result to verify the cache warm-up schema validation control.',
+        cta: 'Add evidence',
+        ctaIcon: ICONS.plus,
+        issueKey: 'INC-11',
+        awaitingText: 'Awaiting verification evidence',
+        timeline: [
+          { date: '03 Dec 2026', kind: 'Postmortem', title: 'Corrupted cache on deploy', isLink: true, icon: ICONS.doc },
+          { date: '13 Dec 2026', kind: 'Corrective action', title: 'Add schema validation before cache warm-up', isLink: false, icon: ICONS.doneNode }
+        ],
+        why: 'INC-11 (cache-warmup-schema-validation): Done without verification evidence.',
+        classLabel: 'Corrupted cache warm-up on deploy',
+        controlId: 'cache-warmup-schema-validation',
+        historyCount: 0
+      },
+      {
+        id: 'inc6-long',
+        tab: 'INC-6 · Long timeline (9 events)',
+        badge: 'APPLIED · NOT VERIFIED',
+        badgeClass: 'loz-warning',
+        heading: "Done doesn't mean verified.",
+        sub: 'Stripe timeout recurred 2 times after INC-3 was marked Done without passing evidence.',
+        metrics: [
+          { label: 'Actions completed', val: '1/1', cls: 'val-success' },
+          { label: 'Verification', val: '0/1', cls: 'val-warning' },
+          { label: 'Documents', val: '2', cls: 'val-neutral' }
+        ],
+        steps: [
+          { label: 'Identified', sub: 'Complete', circle: 'circle-done', icon: ICONS.checkWhite, line: 'line-solid-right' },
+          { label: 'Applied', sub: 'Complete', circle: 'circle-done', icon: ICONS.checkWhite, line: 'line-solid-left line-dashed-right' },
+          { label: 'Verified', sub: 'Pending', circle: 'circle-warn', icon: ICONS.exclDark, line: 'line-dashed-left' }
+        ],
+        nextIcon: ICONS.shieldWarn,
+        nextTitle: 'Verification required',
+        nextBody: 'Attach a passing fault-injection test for INC-3 (control: stripe-circuit-breaker).',
+        cta: 'Add evidence',
+        ctaIcon: ICONS.plus,
+        issueKey: 'INC-3',
+        awaitingText: 'Awaiting verification evidence',
+        timeline: [
+          { date: '15 May 2026', kind: 'Incident', title: 'INC-1: Payment timeout when calling Stripe after 3 retries', isLink: true, icon: ICONS.incidentNode },
+          { date: '25 May 2026', kind: 'Runbook (Stale)', title: 'Runbook: Payment Service – Timeout & Retry Handling', isLink: true, icon: ICONS.doc },
+          { date: '30 Jun 2026', kind: 'Incident', title: 'INC-2: Recurring timeout on Payment Service – Stripe', isLink: true, icon: ICONS.incidentNode },
+          { date: '14 Jul 2026', kind: 'Postmortem', title: 'Postmortem: Stripe payment timeout after retry exhausted', isLink: true, icon: ICONS.doc },
+          { date: '24 Jul 2026', kind: 'Corrective action', title: 'INC-3: Add circuit breaker and exponential backoff', isLink: true, icon: ICONS.doneNode },
+          { date: '29 Sep 2026', kind: 'Incident', title: 'INC-4: Payment timeout again (Stripe)', isLink: true, icon: ICONS.incidentNode },
+          { date: '18 Oct 2026', kind: 'Incident', title: 'INC-4b: Checkout latency spike during EU batch', isLink: true, icon: ICONS.incidentNode },
+          { date: '22 Nov 2026', kind: 'Incident', title: 'INC-5: Timeout after retry exhausted – Payment', isLink: true, icon: ICONS.incidentNode },
+          { date: '13 Dec 2026', kind: 'Incident (Open)', title: 'INC-6: Payment service timeout on checkout', isLink: false, icon: ICONS.incidentNode }
+        ],
+        why: '2 incidents (INC-4, INC-5) recurred after INC-3 closed; RB-01 is older than PM-01.',
+        classLabel: 'Stripe timeout after retry exhausted',
+        controlId: 'stripe-circuit-breaker',
+        historyCount: 0
+      },
+      {
+        id: 'inc7',
+        tab: 'INC-7 · Verified',
+        badge: 'VERIFIED · MANUAL ATTESTATION',
+        badgeClass: 'loz-success',
+        heading: 'Control effectiveness is verified.',
+        sub: 'All closed corrective actions have passing verification evidence recorded after prior incidents.',
+        metrics: [
+          { label: 'Actions completed', val: '1/1', cls: 'val-success' },
+          { label: 'Verification', val: '1/1', cls: 'val-success' },
+          { label: 'Documents', val: '2', cls: 'val-neutral' }
+        ],
+        steps: [
+          { label: 'Identified', sub: 'Complete', circle: 'circle-done', icon: ICONS.checkWhite, line: 'line-solid-right' },
+          { label: 'Applied', sub: 'Complete', circle: 'circle-done', icon: ICONS.checkWhite, line: 'line-solid-left line-solid-right' },
+          { label: 'Verified', sub: 'Complete', circle: 'circle-done', icon: ICONS.checkWhite, line: 'line-solid-left' }
+        ],
+        nextIcon: ICONS.shieldOk,
+        nextTitle: 'Verification confirmed',
+        nextBody: 'Verified via Load Test #51 (Tech Lead). Review the audit trail or revoke if invalid.',
+        cta: 'View evidence',
+        ctaIcon: '',
+        issueKey: 'INC-7',
+        awaitingText: null,
+        timeline: [
+          { date: '28 Nov 2026', kind: 'Corrective action', title: 'INC-8: Cap pool size and add circuit breaker', isLink: true, icon: ICONS.doneNode },
+          { date: '10 Dec 2026', kind: 'Evidence (PASS)', title: 'Load Test #51 — 2x peak traffic check', isLink: true, icon: ICONS.doneNode }
+        ],
+        why: 'Verified on 2026-12-10 via "Load Test #51" (control: db-pool-ceiling-circuit-breaker).',
+        classLabel: 'Database connection pool exhaustion',
+        controlId: 'db-pool-ceiling-circuit-breaker',
+        historyCount: 1
+      },
+      {
+        id: 'inc12',
+        tab: 'INC-12 · Challenged',
+        badge: 'CHALLENGED · VERIFIED, THEN RECURRED',
+        badgeClass: 'loz-danger',
+        heading: 'A new incident recurred after verification.',
+        sub: 'INC-12 occurred on 13 Dec 2026 after Load Test #51 verified this control.',
+        metrics: [
+          { label: 'Actions completed', val: '1/1', cls: 'val-success' },
+          { label: 'Verification', val: '0/1', cls: 'val-danger' },
+          { label: 'Documents', val: '2', cls: 'val-neutral' }
+        ],
+        steps: [
+          { label: 'Identified', sub: 'Complete', circle: 'circle-done', icon: ICONS.checkWhite, line: 'line-solid-right' },
+          { label: 'Applied', sub: 'Complete', circle: 'circle-done', icon: ICONS.checkWhite, line: 'line-solid-left line-dashed-right' },
+          { label: 'Verified', sub: 'Challenged', circle: 'circle-danger', icon: ICONS.exclDark, line: 'line-dashed-left' }
+        ],
+        nextIcon: ICONS.shieldDanger,
+        nextTitle: 'Re-verification required',
+        nextBody: 'Review the recurrence against prior evidence, then attach newer passing test results.',
+        cta: 'Review recurrence',
+        ctaIcon: '',
+        issueKey: 'INC-12',
+        awaitingText: 'Awaiting re-verification after INC-12',
+        timeline: [
+          { date: '10 Dec 2026', kind: 'Evidence (PASS)', title: 'INC-8 · Load Test #51', isLink: true, icon: ICONS.doneNode },
+          { date: '13 Dec 2026', kind: 'Incident (Open)', title: 'INC-12: Orders API 503 during flash sale spike', isLink: false, icon: ICONS.incidentNode }
+        ],
+        why: 'Control was verified on 2026-12-10, but INC-12 recurred afterward.',
+        classLabel: 'Database connection pool exhaustion',
+        controlId: 'db-pool-ceiling-circuit-breaker',
+        historyCount: 1
+      }
+    ];
+
+    const COLLAPSED_LIMIT = 3; // Smart collapse: keep latest 3 events visible by default
+    let activeScenario = 'inc11';
+    let openDetail = false;
+    let expandTimeline = false;
+
+    function setView(v) {
+      document.getElementById('panel-view').style.display = v === 'panel' ? '' : 'none';
+      document.getElementById('panel-controls').style.display = v === 'panel' ? 'flex' : 'none';
+      document.getElementById('dashboard-view').style.display = v === 'dashboard' ? 'grid' : 'none';
+      document.getElementById('tab-panel').className = v === 'panel' ? 'ctrl-btn active' : 'ctrl-btn';
+      document.getElementById('tab-dash').className = v === 'dashboard' ? 'ctrl-btn active' : 'ctrl-btn';
+    }
+
+    function toggleTheme() {
+      const html = document.documentElement;
+      const next = html.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      html.setAttribute('data-theme', next);
+      document.getElementById('btn-theme').textContent = 'Theme: ' + (next === 'dark' ? 'Dark' : 'Light');
+    }
+
+    function renderScenarioTabs() {
+      document.getElementById('panel-controls').innerHTML = SCENARIOS.map(s =>
+        `<button class="ctrl-btn ${s.id === activeScenario ? 'active' : ''}" onclick="activeScenario='${s.id}'; openDetail=false; expandTimeline=false; renderScenarioTabs(); renderPanel();">${s.tab}</button>`
+      ).join('');
+    }
+
+    function renderPanel() {
+      const s = SCENARIOS.find(x => x.id === activeScenario);
+      const totalEvents = s.timeline.length;
+      const isTruncated = !expandTimeline && totalEvents > COLLAPSED_LIMIT;
+      const hiddenCount = isTruncated ? totalEvents - COLLAPSED_LIMIT : 0;
+      const visibleEvents = isTruncated ? s.timeline.slice(-COLLAPSED_LIMIT) : s.timeline;
+
+      document.getElementById('panel-view').innerHTML = `
+        <div class="panel-header">
+          <div class="panel-title">
+            ${ICONS.appGlyph}
+            <span>Learning Debt</span>
+          </div>
+          <span class="info-tip" data-tip="Done ≠ Verified: closing a Jira action does not prove the failure is prevented without passing verification evidence.">${ICONS.info}</span>
+        </div>
+
+        <span class="lozenge ${s.badgeClass}">${s.badge}</span>
+        <h2 class="h-verdict">${s.heading}</h2>
+        <div class="text-body">${s.sub}</div>
+
+        <div class="metrics-row">
+          ${s.metrics.map(m => `
+            <div>
+              <div class="metric-label">${m.label}</div>
+              <div class="metric-val ${m.cls}">${m.val}</div>
+            </div>
+          `).join('')}
+        </div>
+
+        <hr class="section-divider" />
+
+        <div>
+          <div class="text-meta" style="font-weight:600; color:var(--text);">Learning progress</div>
+          <div class="tracker-grid">
+            ${s.steps.map(st => `
+              <div class="tracker-step ${st.line}">
+                <div class="tracker-circle ${st.circle}">${st.icon}</div>
+                <div class="tracker-label">${st.label}</div>
+                <div class="tracker-sub">${st.sub}</div>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+
+        <div style="margin-top:20px;">
+          <div class="next-action-box">
+            <div class="next-action-title">
+              ${s.nextIcon}
+              <span>${s.nextTitle}</span>
+            </div>
+            <div class="text-body" style="font-size:13px;">${s.nextBody}</div>
+            <div class="cta-row">
+              <button class="btn-primary" onclick="alert('Opens native Evidence / Action flow')">${s.ctaIcon}<span>${s.cta}</span></button>
+              <a class="btn-subtle" href="#${s.issueKey}" onclick="event.preventDefault()">${s.issueKey}</a>
+            </div>
+          </div>
+        </div>
+
+        <div style="margin-top:22px;">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <h3 class="h-section">Learning timeline</h3>
+            <span class="text-meta">${totalEvents} events</span>
+          </div>
+
+          <div class="timeline-list">
+            ${isTruncated ? `
+              <div class="tl-collapsed-bar">
+                <button class="ctrl-btn" onclick="expandTimeline=true; renderPanel();">
+                  Show ${hiddenCount} earlier events
+                </button>
+                <span class="text-meta">Showing latest ${COLLAPSED_LIMIT} of ${totalEvents}</span>
+              </div>
+            ` : (totalEvents > COLLAPSED_LIMIT ? `
+              <div class="tl-collapsed-bar">
+                <button class="ctrl-btn" onclick="expandTimeline=false; renderPanel();">
+                  Collapse earlier events
+                </button>
+              </div>
+            ` : '')}
+
+            ${visibleEvents.map(t => `
+              <div class="timeline-node">
+                <div class="timeline-rail">
+                  ${t.icon}
+                  <div class="timeline-stem"></div>
+                </div>
+                <div>
+                  <div class="text-meta">${t.date} · ${t.kind}</div>
+                  ${t.isLink
+                    ? `<a class="tl-link" href="#item" onclick="event.preventDefault()">${t.title}</a>`
+                    : `<div class="tl-title-plain">${t.title}</div>`
+                  }
+                </div>
+              </div>
+            `).join('')}
+
+            ${s.awaitingText ? `
+              <div class="timeline-node">
+                <div class="timeline-rail">${ICONS.pendingRing}</div>
+                <div class="text-body" style="font-size:13px; padding-top:1px;">${s.awaitingText}</div>
+              </div>
+            ` : ''}
+          </div>
+        </div>
+
+        <div style="margin-top:14px;">
+          <button class="detail-toggle" onclick="openDetail=!openDetail; renderPanel();">
+            <span style="display:inline-flex; align-items:center; gap:6px;">
+              ${openDetail ? ICONS.chevDown : ICONS.chevRight}
+              <span>Assessment details &amp; evidence history (${s.historyCount})</span>
+            </span>
+            <span class="text-meta">${s.controlId}</span>
+          </button>
+          ${openDetail ? `
+            <div class="detail-body">
+              <div><strong>Why this status:</strong> ${s.why}</div>
+              <div><strong>Failure class:</strong> ${s.classLabel} <button class="btn-subtle">Change / Undo</button></div>
+              <div><strong>Expected control:</strong> <code>${s.controlId}</code></div>
+              <div><strong>Evidence history:</strong> ${s.historyCount === 0 ? 'No evidence recorded yet.' : '1 active Manual attestation record (with Revoke option).'}</div>
+            </div>
+          ` : ''}
+        </div>
+      `;
+    }
+
+    function renderDashboard() {
+      document.getElementById('dashboard-view').innerHTML = `
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+          <div style="display:flex; align-items:center; gap:8px;">
+            <span class="lozenge loz-info">INC</span>
+            <span class="lozenge loz-neutral">Done ≠ Verified</span>
+            <span class="text-meta">Updated 22:41 Asia/Ho_Chi_Minh</span>
+          </div>
+          <button class="ctrl-btn">Refresh</button>
+        </div>
+
+        <div class="dash-kpi-grid">
+          <div class="dash-kpi">
+            <span class="text-meta">Needs attention</span>
+            <span class="metric-val val-warning">4</span>
+            <span class="text-meta">4 classes</span>
+          </div>
+          <div class="dash-kpi">
+            <span class="text-meta">Challenged</span>
+            <span class="metric-val val-danger">1</span>
+            <span class="text-meta">1 class</span>
+          </div>
+          <div class="dash-kpi">
+            <span class="text-meta">Verified</span>
+            <span class="metric-val val-success">1</span>
+            <span class="text-meta">1 class</span>
+          </div>
+          <div class="dash-kpi">
+            <span class="text-meta">Unclassified</span>
+            <span class="metric-val val-neutral">1</span>
+            <span class="text-meta">1 incident</span>
+          </div>
+        </div>
+
+        <div class="dash-table-card">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              <button class="ctrl-btn active">Needs attention (4 classes)</button>
+              <button class="ctrl-btn">Challenged (1 class)</button>
+              <button class="ctrl-btn">Verified (1 class)</button>
+              <button class="ctrl-btn">All (5 classes)</button>
+            </div>
+            <span class="text-meta">Sorted by: Challenged → Oldest overdue → Missing evidence → Other</span>
+          </div>
+
+          <table>
+            <thead>
+              <tr>
+                <th>Failure class</th>
+                <th>Status &amp; Due</th>
+                <th>Next step</th>
+                <th>Issue</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Database connection pool exhaustion</strong><div class="text-meta">orders-api · 2 actions</div></td>
+                <td><span class="lozenge loz-danger">Challenged</span><div class="text-meta" style="margin-top:4px;">Overdue since 2026-12-08</div></td>
+                <td><strong>Review recurrence</strong><div class="text-meta">INC-12 recurred after Load Test #51</div></td>
+                <td><a class="tl-link" href="#INC-12" onclick="event.preventDefault()">INC-12 ↗</a></td>
+              </tr>
+              <tr>
+                <td><strong>Corrupted cache warm-up on deploy</strong><div class="text-meta">catalog-cache</div></td>
+                <td><span class="lozenge loz-warning">Applied · Not verified</span><div class="text-meta" style="margin-top:4px;">No due date</div></td>
+                <td><strong>Add evidence</strong><div class="text-meta">INC-11 closed without verification evidence</div></td>
+                <td><a class="tl-link" href="#INC-11" onclick="event.preventDefault()">INC-11 ↗</a></td>
+              </tr>
+              <tr>
+                <td><strong>Webhook signature validation failure</strong><div class="text-meta">partner-webhooks</div></td>
+                <td><span class="lozenge loz-danger">Recurring · No lesson</span><div class="text-meta" style="margin-top:4px;">No due date</div></td>
+                <td><strong>Review incidents</strong><div class="text-meta">2 recurring incidents, 0 postmortems</div></td>
+                <td><a class="tl-link" href="#INC-10" onclick="event.preventDefault()">INC-10 ↗</a></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      `;
+    }
+
+    renderScenarioTabs();
+    renderPanel();
+    renderDashboard();
+  </script>
+</body>
+</html>
