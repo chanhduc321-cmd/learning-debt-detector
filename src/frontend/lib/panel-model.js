@@ -162,12 +162,14 @@ function normalizeTimeline(timeline = []) {
         note: item.note || EN.panel.restrictedRecordNote,
         isRestricted: true,
         rawKey: null,
+        iconGlyph: 'lock-locked',
+        iconColor: 'color.icon.subtle',
       };
     }
 
     const badgeMap = {
       incident: { label: 'Incident', appearance: 'removed' },
-      'corrective-action': { label: 'Action', appearance: 'inprogress' },
+      'corrective-action': { label: 'Corrective action', appearance: 'inprogress' },
       postmortem: { label: 'Postmortem', appearance: 'new' },
       runbook: { label: 'Runbook', appearance: 'default' },
       evidence: { label: 'Evidence', appearance: 'success' },
@@ -179,6 +181,21 @@ function normalizeTimeline(timeline = []) {
         item.kind === 'corrective-action' ||
         item.kind === 'evidence') &&
       item.keyOrId;
+
+    let iconGlyph = 'page';
+    let iconColor = 'color.icon.subtle';
+    if (item.kind === 'corrective-action') {
+      const isDone = String(item.statusLabel || '').toLowerCase() === 'done';
+      iconGlyph = isDone ? 'status-success' : 'clock';
+      iconColor = isDone ? 'color.icon.success' : 'color.icon.information';
+    } else if (item.kind === 'evidence') {
+      const isPass = String(item.statusLabel || '').toUpperCase() === 'PASS';
+      iconGlyph = isPass ? 'status-success' : 'status-error';
+      iconColor = isPass ? 'color.icon.success' : 'color.icon.danger';
+    } else if (item.kind === 'incident') {
+      iconGlyph = 'status-error';
+      iconColor = 'color.icon.danger';
+    }
 
     return {
       key: `${item.keyOrId || 'item'}-${idx}`,
@@ -196,6 +213,8 @@ function normalizeTimeline(timeline = []) {
         item.kind === 'incident' || item.kind === 'corrective-action'
           ? cleanStr(item.keyOrId)
           : null,
+      iconGlyph,
+      iconColor,
     };
   });
 }
@@ -350,20 +369,118 @@ export function derivePanelViewModel(panelData, { timeZone = null } = {}) {
     cleanStr(issue.key);
   const matchedUrl = preferredKey ? urlByKey.get(preferredKey) || null : null;
 
+  const statusName = evaluation.status || 'Unconfirmed';
+  const showLearningProgress =
+    panelData.confirmationState === 'confirmed' &&
+    !isDegraded &&
+    ['Not identified', 'Identified', 'Applied', 'Verified', 'Challenged'].includes(statusName);
+
+  const learningProgressItems = (() => {
+    if (statusName === 'Verified') {
+      return [
+        { id: 'identified', label: 'Identified', percentageComplete: 100, status: 'visited' },
+        { id: 'applied', label: 'Applied', percentageComplete: 100, status: 'visited' },
+        { id: 'verified', label: 'Verified', percentageComplete: 100, status: 'visited' },
+      ];
+    }
+    if (statusName === 'Applied' || statusName === 'Challenged') {
+      return [
+        { id: 'identified', label: 'Identified', percentageComplete: 100, status: 'visited' },
+        { id: 'applied', label: 'Applied', percentageComplete: 100, status: 'visited' },
+        { id: 'verified', label: 'Verified', percentageComplete: 0, status: 'current' },
+      ];
+    }
+    if (statusName === 'Identified') {
+      return [
+        { id: 'identified', label: 'Identified', percentageComplete: 100, status: 'visited' },
+        { id: 'applied', label: 'Applied', percentageComplete: 0, status: 'current' },
+        { id: 'verified', label: 'Verified', percentageComplete: 0, status: 'unvisited' },
+      ];
+    }
+    return [
+      { id: 'identified', label: 'Identified', percentageComplete: 0, status: 'current' },
+      { id: 'applied', label: 'Applied', percentageComplete: 0, status: 'unvisited' },
+      { id: 'verified', label: 'Verified', percentageComplete: 0, status: 'unvisited' },
+    ];
+  })();
+
+  const doneActionsCount = counts.doneActions ?? 0;
+  const docsCount = (counts.postmortems ?? 0) + (counts.runbooks ?? 0);
+  const incidentsCount = counts.incidents ?? 0;
+  const actionsDenominator = Math.max(doneActionsCount, requiredControls, actions.length);
+  const verificationDenominator =
+    requiredControls > 0 ? requiredControls : doneActionsCount > 0 ? doneActionsCount : 0;
+
+  const summaryMetrics = [
+    {
+      key: 'actions',
+      label: EN.panel.metrics.actionsLabel,
+      tooltip: EN.panel.metrics.actionsTooltip,
+      value: actionsDenominator > 0 ? `${doneActionsCount}/${actionsDenominator}` : String(doneActionsCount),
+      color: doneActionsCount > 0 ? 'color.text.success' : 'color.text',
+    },
+    {
+      key: 'verification',
+      label: EN.panel.metrics.verificationLabel,
+      tooltip: EN.panel.metrics.verificationTooltip,
+      value:
+        verificationDenominator > 0
+          ? `${verifiedControls}/${verificationDenominator}`
+          : String(activeEvidenceCount),
+      color:
+        statusName === 'Challenged'
+          ? 'color.text.danger'
+          : statusName === 'Verified'
+            ? 'color.text.success'
+            : verificationDenominator > 0 && verifiedControls < verificationDenominator
+              ? 'color.text.warning'
+              : 'color.text',
+    },
+    {
+      key: 'documents',
+      label: EN.panel.metrics.documentsLabel,
+      tooltip: EN.panel.metrics.documentsTooltip,
+      value: String(docsCount),
+      color: 'color.text',
+    },
+    ...(incidentsCount > 0
+      ? [
+          {
+            key: 'incidents',
+            label: EN.panel.metrics.incidentsLabel,
+            tooltip: EN.panel.metrics.incidentsTooltip,
+            value: String(incidentsCount),
+            color:
+              statusName === 'Challenged' || statusName === 'Not identified'
+                ? 'color.text.danger'
+                : 'color.text',
+          },
+        ]
+      : []),
+  ];
+
   return {
     ready: true,
     nextStepKey,
-    status: evaluation.status || 'Unconfirmed',
+    status: statusName,
     wording: evaluation.wording || scenarioCopy.badge,
+    assessmentHeading: scenarioCopy.assessmentHeading || null,
     tone: visuals.tone,
     lozengeAppearance: visuals.lozengeAppearance,
-    showPrinciplePill: evaluation.status !== 'Verified',
+    showPrinciplePill: statusName !== 'Verified',
     sourceBadge,
     headline,
     supportingReasons,
     isDegraded,
     actionClosureWarning: evaluation.actionClosureWarning || null,
     challengedInfo: evaluation.challengedInfo || null,
+    learningProgress: {
+      visible: showLearningProgress,
+      items: learningProgressItems,
+      isChallenged: statusName === 'Challenged',
+    },
+    summaryMetrics,
+    awaitingVerification: nextStepKey === 'addEvidence' || statusName === 'Applied',
     nextStep: {
       title: scenarioCopy.nextStepTitle,
       body: nextStepBody,
@@ -380,11 +497,11 @@ export function derivePanelViewModel(panelData, { timeZone = null } = {}) {
       items: evaluation.controlCoverage || [],
     },
     counts: {
-      incidents: counts.incidents ?? 0,
-      doneActions: counts.doneActions ?? 0,
+      incidents: incidentsCount,
+      doneActions: doneActionsCount,
       verifiedControls,
       requiredControls,
-      docs: (counts.postmortems ?? 0) + (counts.runbooks ?? 0),
+      docs: docsCount,
       insufficientAccess: counts.insufficientAccess ?? 0,
       readErrors: counts.readErrors ?? 0,
     },

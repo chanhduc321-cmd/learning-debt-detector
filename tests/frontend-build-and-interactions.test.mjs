@@ -276,6 +276,7 @@ const FORGE_REACT_MOCK = `
   export const FormSection = ({ title, children }) => React.createElement('ui-FormSection', { title }, children);
   export const Heading = make('Heading');
   export const HelperMessage = make('HelperMessage');
+  export const Icon = make('Icon');
   export const Inline = make('Inline');
   export const Label = make('Label');
   export const Link = make('Link');
@@ -289,6 +290,12 @@ const FORGE_REACT_MOCK = `
   export const ModalTitle = make('ModalTitle');
   export const ModalTransition = ({ children }) => React.createElement(React.Fragment, null, children);
   export const ProgressBar = make('ProgressBar');
+  export const ProgressTracker = ({ items = [], label, spacing }) =>
+    React.createElement(
+      'ui-ProgressTracker',
+      { label, spacing },
+      items.map((item) => React.createElement('ui-ProgressStep', { key: item.id, status: item.status }, item.label)),
+    );
   export const RadioGroup = make('RadioGroup');
   export const RequiredAsterisk = () => React.createElement('ui-RequiredAsterisk', null, '*');
   export const SectionMessage = ({ title, appearance, children }) =>
@@ -300,6 +307,8 @@ const FORGE_REACT_MOCK = `
   export const Text = make('Text');
   export const TextArea = make('TextArea');
   export const Textfield = make('Textfield');
+  export const Tooltip = ({ content, children }) =>
+    React.createElement('ui-Tooltip', { content }, children);
   export const User = ({ accountId }) => React.createElement('ui-User', { accountId }, accountId);
   export const EmptyState = ({ header, description, primaryAction, secondaryAction }) =>
     React.createElement('ui-EmptyState', { header, description }, header, description, primaryAction, secondaryAction);
@@ -934,3 +943,93 @@ function FIXTURE_NOT_IDENTIFIED_SHORT_TIMELINE() {
     ],
   };
 }
+
+test('UI-UX-POLISH regression: ProgressTracker, horizontal metrics, semantic icons, and long timeline collapse', async () => {
+  const longTimelineFixture = {
+    status: 'ok',
+    issue: {
+      key: 'INC-11',
+      url: 'https://demo.invalid/browse/INC-11',
+      components: ['catalog-cache'],
+      failureClass: { classId: 'cache', name: 'Corrupted cache warm-up on deploy' },
+    },
+    confirmationState: 'confirmed',
+    nextStep: 'addEvidence',
+    evidenceActions: [
+      {
+        value: 'INC-11',
+        label: 'INC-11 · Add schema validation',
+        controlId: 'cache-warmup-schema-validation',
+        url: 'https://demo.invalid/browse/INC-11',
+      },
+    ],
+    evidenceHistory: [],
+    ruleEvaluation: {
+      status: 'Applied',
+      wording: 'Applied · Not verified',
+      targetActionKey: 'INC-11',
+      expectedControlId: 'cache-warmup-schema-validation',
+      reasons: ['INC-11 (cache-warmup-schema-validation): Done without verification evidence'],
+      counts: { incidents: 0, doneActions: 1, postmortems: 1, runbooks: 0, requiredControls: 1, verifiedControls: 0 },
+    },
+    timeline: [
+      { date: '2026-10-01', kind: 'incident', keyOrId: 'INC-1', title: 'Oldest incident 1', statusLabel: 'Done' },
+      { date: '2026-10-15', kind: 'postmortem', keyOrId: 'PM-1', title: 'Initial postmortem', statusLabel: '' },
+      { date: '2026-11-01', kind: 'corrective-action', keyOrId: 'INC-2', title: 'Older action', statusLabel: 'Done' },
+      { date: '2026-12-03', kind: 'postmortem', keyOrId: 'PM-2', title: 'Corrupted cache on deploy', statusLabel: '' },
+      { date: '2026-12-13', kind: 'corrective-action', keyOrId: 'INC-11', title: 'Add schema validation before cache warm-up', statusLabel: 'Done' },
+    ],
+  };
+
+  globalThis.__forgeMockState.invoke = async (fn) => {
+    if (fn === 'getPanelData') return longTimelineFixture;
+    return { status: 'ok' };
+  };
+
+  const renderer = await mountEntry('issue-panel.jsx', 'polish-long-timeline');
+  const initialText = collectText(renderer.root);
+
+  assert.ok(initialText.includes("Done doesn't mean verified."), 'Should render assessment heading');
+  assert.ok(initialText.includes('Actions completed'), 'Should render Actions completed metric');
+  assert.ok(initialText.includes('1/1'), 'Should render 1/1 completed actions');
+  assert.ok(initialText.includes('0/1'), 'Should render 0/1 verification');
+  assert.ok(initialText.includes('Learning progress'), 'Should render Learning progress section');
+  assert.ok(initialText.includes('Awaiting verification evidence'), 'Should render pending verification row');
+
+  // Verify native ProgressTracker steps
+  const steps = renderer.root.findAllByType('ui-ProgressStep');
+  assert.equal(steps.length, 3);
+  assert.deepEqual(
+    steps.map((s) => s.props.status),
+    ['visited', 'visited', 'current'],
+  );
+
+  // Verify timeline collapses 5 events -> latest 3 visible + "Show 2 earlier events"
+  assert.ok(initialText.includes('Show 2 earlier events'), 'Should collapse 2 earlier events');
+  assert.ok(!initialText.includes('Oldest incident 1'), 'Earlier collapsed event should be hidden initially');
+  assert.ok(initialText.includes('Add schema validation before cache warm-up'), 'Latest event should be visible');
+
+  // Expand earlier events
+  const expandBtn = findButton(renderer.root, 'Show 2 earlier events');
+  assert.ok(expandBtn, 'Expand earlier events button should exist');
+  await act(async () => {
+    expandBtn.props.onClick();
+  });
+  const expandedText = collectText(renderer.root);
+  assert.ok(expandedText.includes('Oldest incident 1'), 'All earlier events should appear after expanding');
+  assert.ok(expandedText.includes('Collapse earlier events'), 'Should toggle to Collapse earlier events');
+
+  // Collapse back
+  const collapseBtn = findButton(renderer.root, 'Collapse earlier events');
+  await act(async () => {
+    collapseBtn.props.onClick();
+  });
+  assert.ok(!collectText(renderer.root).includes('Oldest incident 1'), 'Should hide earlier events again');
+
+  // Verify zero emojis in rendered UI
+  assert.equal(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(expandedText), false, 'Should not render emojis');
+
+  await act(async () => {
+    renderer.unmount();
+  });
+});

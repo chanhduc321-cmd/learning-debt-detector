@@ -27,17 +27,20 @@ import ForgeReconciler, {
   Code,
   EmptyState,
   Heading,
+  Icon,
   Inline,
   Link,
   LinkButton,
   LoadingButton,
   Lozenge,
   ProgressBar,
+  ProgressTracker,
   SectionMessage,
   Spinner,
   Stack,
   Tag,
   Text,
+  Tooltip,
   User,
   useProductContext,
 } from '@forge/react';
@@ -48,13 +51,14 @@ import RevokeEvidenceModal from './components/RevokeEvidenceModal.jsx';
 import {
   auditEntryActiveStyle,
   auditEntryRevokedStyle,
-  disclosureBoxStyle,
+  disclosureRowStyle,
+  nextActionBoxStyle,
+  panelCardStyle,
   panelRootStyle,
-  raisedBoxStyle,
+  sectionDividerStyle,
   sunkenBoxStyle,
   surfaceCardStyle,
-  timelineItemStyle,
-  verdictCardStyles,
+  timelineRowStyle,
 } from './components/ui-tokens.js';
 import { EN } from './i18n/en.js';
 import { resolveDisplayTimeZone } from './lib/datetime.js';
@@ -113,6 +117,7 @@ const App = () => {
   const [showAllTimeline, setShowAllTimeline] = useState(false);
   const [timelineFilter, setTimelineFilter] = useState('all'); // 'all' | 'incident' | 'corrective-action'
   const [showRecurrenceReview, setShowRecurrenceReview] = useState(false);
+  const [openWhySection, setOpenWhySection] = useState(false);
   const [openClassSection, setOpenClassSection] = useState(false);
   const [openHistorySection, setOpenHistorySection] = useState(false);
   const [openRovoSection, setOpenRovoSection] = useState(false);
@@ -284,11 +289,28 @@ const App = () => {
   const { issue, confirmationState, suggestedClasses } = panelData;
   const isSyncLocked = Boolean(pendingWrite);
 
+  const TIMELINE_COLLAPSE_LIMIT = 3;
   const filteredTimeline =
     timelineFilter === 'all'
       ? vm.timeline
       : vm.timeline.filter((item) => item.kind === timelineFilter);
-  const visibleTimeline = showAllTimeline ? filteredTimeline : filteredTimeline.slice(0, 6);
+  const hiddenEarlierCount =
+    !showAllTimeline && filteredTimeline.length > TIMELINE_COLLAPSE_LIMIT
+      ? filteredTimeline.length - TIMELINE_COLLAPSE_LIMIT
+      : 0;
+  const visibleTimeline =
+    hiddenEarlierCount > 0
+      ? filteredTimeline.slice(-TIMELINE_COLLAPSE_LIMIT)
+      : filteredTimeline;
+
+  const nextActionIcon =
+    vm.tone === 'danger'
+      ? { glyph: 'status-error', color: 'color.icon.danger' }
+      : vm.tone === 'warning'
+        ? { glyph: 'status-warning', color: 'color.icon.warning' }
+        : vm.tone === 'success'
+          ? { glyph: 'status-success', color: 'color.icon.success' }
+          : { glyph: 'status-information', color: 'color.icon.information' };
 
   const openAddEvidenceModal = ({ replacement = false, actionKey = null } = {}) => {
     if (isSyncLocked || !vm.canOpenEvidenceModal) return;
@@ -422,9 +444,9 @@ const App = () => {
 
   return (
     <Box xcss={panelRootStyle}>
-      <Stack grow="fill" space="space.150">
-        {/* 1. Verdict Card: Status -> Why -> Next Step */}
-        <Box xcss={verdictCardStyles[vm.tone] || verdictCardStyles.neutral}>
+      <Box xcss={panelCardStyle}>
+        <Stack grow="fill" space="space.200">
+          {/* 1. Status Badge + Assessment Heading + Compact Evidence Summary */}
           <Stack grow="fill" space="space.150">
             <Inline spread="space-between" alignBlock="center" shouldWrap>
               <Inline space="space.075" alignBlock="center" shouldWrap>
@@ -434,12 +456,34 @@ const App = () => {
                 {vm.sourceBadge && <Lozenge appearance="default">{vm.sourceBadge}</Lozenge>}
               </Inline>
               {vm.showPrinciplePill && (
-                <Lozenge appearance="default">{EN.app.principleBadge}</Lozenge>
+                <Tooltip content={EN.panel.principleTooltip}>
+                  <Inline space="space.050" alignBlock="center">
+                    <Icon
+                      glyph="status-information"
+                      color="color.icon.subtle"
+                      size="small"
+                      label={EN.app.principleBadge}
+                    />
+                  </Inline>
+                </Tooltip>
               )}
             </Inline>
 
             <Stack grow="fill" space="space.050">
-              <Text weight="bold">{vm.headline}</Text>
+              {vm.assessmentHeading ? (
+                <>
+                  <Heading size="medium" as="h3">
+                    {vm.assessmentHeading}
+                  </Heading>
+                  <Text size="small" color="color.text.subtle">
+                    {vm.headline}
+                  </Text>
+                </>
+              ) : (
+                <Heading size="small" as="h3">
+                  {vm.headline}
+                </Heading>
+              )}
               {vm.challengedInfo && (
                 <Text size="small" color="color.text.subtle">
                   {EN.panel.challengedPriorSummary(
@@ -449,10 +493,23 @@ const App = () => {
                   )}
                 </Text>
               )}
-              <Text size="small" color="color.text.subtle">
-                {`${vm.counts.incidents} ${vm.counts.incidents === 1 ? 'incident' : 'incidents'} · ${vm.counts.doneActions} done ${vm.counts.doneActions === 1 ? 'action' : 'actions'} · ${vm.counts.docs} ${vm.counts.docs === 1 ? 'doc' : 'docs'}`}
-              </Text>
             </Stack>
+
+            {/* Horizontal Evidence Summary Metrics Row */}
+            <Inline space="space.300" shouldWrap>
+              {vm.summaryMetrics.map((metric) => (
+                <Stack key={metric.key} space="space.025">
+                  <Tooltip content={metric.tooltip}>
+                    <Text size="small" color="color.text.subtle">
+                      {metric.label}
+                    </Text>
+                  </Tooltip>
+                  <Text size="large" weight="bold" color={metric.color}>
+                    {metric.value}
+                  </Text>
+                </Stack>
+              ))}
+            </Inline>
 
             {vm.controlProgress.visible && (
               <Stack space="space.050">
@@ -481,462 +538,546 @@ const App = () => {
                 />
               </Stack>
             )}
+          </Stack>
 
-            {/* Raised Next-Step Action Box (single primary CTA) */}
-            <Box xcss={raisedBoxStyle}>
+          {/* 2. Learning Progress (Native ProgressTracker for existing stages) */}
+          {vm.learningProgress.visible && (
+            <Box xcss={sectionDividerStyle}>
               <Stack grow="fill" space="space.100">
-                <Text size="small" weight="bold" color="color.text.subtle">
-                  {vm.nextStep.title}
-                </Text>
-                <Text size="small">{vm.nextStep.body}</Text>
-                <Inline spread="space-between" alignBlock="center" shouldWrap>
-                  <Inline space="space.075" alignBlock="center" shouldWrap>
-                    {!vm.showInlineClassification && (
-                      <Button
-                        appearance={vm.status === 'Verified' ? 'default' : 'primary'}
-                        isDisabled={isSyncLocked && vm.nextStepKey === 'addEvidence'}
-                        onClick={handlePrimaryCta}
-                      >
-                        {vm.nextStep.primaryCtaLabel}
-                      </Button>
-                    )}
-                    {vm.nextStepKey === 'reviewRecurrence' && vm.canOpenEvidenceModal && (
-                      <Button
-                        appearance="subtle"
-                        isDisabled={isSyncLocked}
-                        onClick={() => openAddEvidenceModal({ replacement: true })}
-                      >
-                        {EN.scenarios.reviewRecurrence.secondaryCta}
-                      </Button>
-                    )}
-                  </Inline>
-                  {vm.nextStep.issueUrl && vm.nextStep.issueKey && (
-                    <LinkButton href={vm.nextStep.issueUrl} target="_blank" appearance="subtle">
-                      {EN.app.openInJira(vm.nextStep.issueKey)}
-                    </LinkButton>
-                  )}
-                </Inline>
+                <Heading size="small" as="h4">
+                  {EN.panel.progressHeading}
+                </Heading>
+                <ProgressTracker
+                  items={vm.learningProgress.items}
+                  spacing="comfortable"
+                  label={EN.panel.progressHeading}
+                />
+                {vm.learningProgress.isChallenged && (
+                  <Text size="small" color="color.text.danger">
+                    {EN.panel.progressChallengedHint}
+                  </Text>
+                )}
               </Stack>
             </Box>
-          </Stack>
-        </Box>
+          )}
 
-        {/* 2. Action Feedback / Pending-Sync Refresh Banner */}
-        {actionBanner && (
-          <SectionMessage appearance={actionBanner.appearance} title={actionBanner.title}>
-            <Stack space="space.100">
-              {actionBanner.message && <Text>{actionBanner.message}</Text>}
-              {(actionBanner.showRefresh || actionBanner.showReplacementCta) && (
-                <Inline space="space.100" shouldWrap>
-                  {actionBanner.showRefresh && (
-                    <LoadingButton
-                      appearance="primary"
-                      isLoading={refreshing}
-                      onClick={refreshPendingSync}
-                    >
-                      {EN.app.refreshPanel}
-                    </LoadingButton>
-                  )}
-                  {actionBanner.showReplacementCta && vm.canOpenEvidenceModal && !isSyncLocked && (
+          {/* 3. Next Action Box (Clean Sunken Container + Prominent Primary CTA) */}
+          <Box xcss={nextActionBoxStyle}>
+            <Stack grow="fill" space="space.100">
+              <Inline space="space.075" alignBlock="center">
+                <Icon
+                  glyph={nextActionIcon.glyph}
+                  color={nextActionIcon.color}
+                  size="small"
+                  label=""
+                />
+                <Text weight="semibold">{vm.nextStep.title}</Text>
+              </Inline>
+              <Text size="small" color="color.text.subtle">
+                {vm.nextStep.body}
+              </Text>
+              <Inline spread="space-between" alignBlock="center" shouldWrap>
+                <Inline space="space.075" alignBlock="center" shouldWrap>
+                  {!vm.showInlineClassification && (
                     <Button
-                      appearance="primary"
-                      onClick={() =>
-                        openAddEvidenceModal({
-                          replacement: true,
-                          actionKey: replacementActionKey,
-                        })
-                      }
+                      appearance={vm.status === 'Verified' ? 'default' : 'primary'}
+                      iconBefore={vm.nextStepKey === 'addEvidence' ? 'add' : undefined}
+                      isDisabled={isSyncLocked && vm.nextStepKey === 'addEvidence'}
+                      onClick={handlePrimaryCta}
                     >
-                      {EN.panel.addReplacementBtn}
+                      {vm.nextStep.primaryCtaLabel}
+                    </Button>
+                  )}
+                  {vm.nextStepKey === 'reviewRecurrence' && vm.canOpenEvidenceModal && (
+                    <Button
+                      appearance="subtle"
+                      isDisabled={isSyncLocked}
+                      onClick={() => openAddEvidenceModal({ replacement: true })}
+                    >
+                      {EN.scenarios.reviewRecurrence.secondaryCta}
                     </Button>
                   )}
                 </Inline>
-              )}
+                {vm.nextStep.issueUrl && vm.nextStep.issueKey && (
+                  <LinkButton
+                    href={vm.nextStep.issueUrl}
+                    target="_blank"
+                    appearance="subtle"
+                    spacing="compact"
+                  >
+                    {EN.app.openInJira(vm.nextStep.issueKey)}
+                  </LinkButton>
+                )}
+              </Inline>
             </Stack>
-          </SectionMessage>
-        )}
+          </Box>
 
-        {/* 3. Recurrence Comparison Card (P2-01 for Challenged) */}
-        {showRecurrenceReview && vm.challengedInfo && (
-          <Box xcss={surfaceCardStyle}>
+          {/* 4. Action Feedback / Pending-Sync Refresh Banner */}
+          {actionBanner && (
+            <SectionMessage appearance={actionBanner.appearance} title={actionBanner.title}>
+              <Stack space="space.100">
+                {actionBanner.message && <Text>{actionBanner.message}</Text>}
+                {(actionBanner.showRefresh || actionBanner.showReplacementCta) && (
+                  <Inline space="space.100" shouldWrap>
+                    {actionBanner.showRefresh && (
+                      <LoadingButton
+                        appearance="primary"
+                        isLoading={refreshing}
+                        onClick={refreshPendingSync}
+                      >
+                        {EN.app.refreshPanel}
+                      </LoadingButton>
+                    )}
+                    {actionBanner.showReplacementCta && vm.canOpenEvidenceModal && !isSyncLocked && (
+                      <Button
+                        appearance="primary"
+                        onClick={() =>
+                          openAddEvidenceModal({
+                            replacement: true,
+                            actionKey: replacementActionKey,
+                          })
+                        }
+                      >
+                        {EN.panel.addReplacementBtn}
+                      </Button>
+                    )}
+                  </Inline>
+                )}
+              </Stack>
+            </SectionMessage>
+          )}
+
+          {/* 5. Recurrence Comparison Card (P2-01 for Challenged) */}
+          {showRecurrenceReview && vm.challengedInfo && (
+            <Box xcss={surfaceCardStyle}>
+              <Stack grow="fill" space="space.100">
+                <Inline spread="space-between" alignBlock="center" shouldWrap>
+                  <Heading size="xsmall" as="h4">
+                    {EN.panel.recurrenceReviewTitle}
+                  </Heading>
+                  <Button
+                    appearance="subtle"
+                    spacing="compact"
+                    onClick={() => setShowRecurrenceReview(false)}
+                  >
+                    {EN.app.close}
+                  </Button>
+                </Inline>
+
+                <Box xcss={sunkenBoxStyle}>
+                  <Stack space="space.050">
+                    <Text size="small" weight="semibold" color="color.text.subtle">
+                      {EN.panel.recurrencePriorLabel}
+                    </Text>
+                    {vm.challengedInfo.latestEvidenceUrl ? (
+                      <Link href={vm.challengedInfo.latestEvidenceUrl} openNewTab>
+                        {vm.challengedInfo.latestEvidenceTitle}
+                      </Link>
+                    ) : (
+                      <Text size="small" weight="semibold">
+                        {vm.challengedInfo.latestEvidenceTitle}
+                      </Text>
+                    )}
+                    <Text size="small" color="color.text.subtle">
+                      Verified on {vm.challengedInfo.latestVerifiedAt}
+                    </Text>
+                  </Stack>
+                </Box>
+
+                <Box xcss={sunkenBoxStyle}>
+                  <Stack space="space.050">
+                    <Text size="small" weight="semibold" color="color.text.subtle">
+                      {EN.panel.recurrenceNewLabel}
+                    </Text>
+                    {vm.challengedInfo.recurrences.map((rec) => (
+                      <Inline key={rec.key} space="space.075" alignBlock="center" shouldWrap>
+                        <Lozenge appearance="removed">{rec.key}</Lozenge>
+                        {rec.priority && <Badge>{rec.priority}</Badge>}
+                        <Text size="small">
+                          {rec.summary || 'Recurrence'} ({rec.occurredAt || '—'})
+                        </Text>
+                      </Inline>
+                    ))}
+                  </Stack>
+                </Box>
+
+                {vm.canOpenEvidenceModal && !isSyncLocked && (
+                  <Inline space="space.100" shouldWrap>
+                    <Button
+                      appearance="primary"
+                      onClick={() => openAddEvidenceModal({ replacement: true })}
+                    >
+                      {EN.panel.addReplacementBtn}
+                    </Button>
+                    <Button appearance="subtle" onClick={() => setOpenHistorySection(true)}>
+                      {EN.scenarios.viewEvidence.primaryCta}
+                    </Button>
+                  </Inline>
+                )}
+              </Stack>
+            </Box>
+          )}
+
+          {/* 6. Inline Classification when Unconfirmed */}
+          {vm.showInlineClassification && (
+            <ClassificationSection
+              issueKey={issue.key}
+              confirmationState={confirmationState}
+              suggestedClasses={suggestedClasses}
+              onUpdated={handleClassUpdated}
+            />
+          )}
+
+          {/* 7. Clean Borderless Vertical Learning Timeline */}
+          <Box xcss={sectionDividerStyle}>
             <Stack grow="fill" space="space.100">
-              <Inline spread="space-between" alignBlock="center" shouldWrap>
-                <Heading size="xsmall" as="h4">
-                  {EN.panel.recurrenceReviewTitle}
+              <Inline spread="space-between" alignBlock="center">
+                <Heading size="small" as="h4">
+                  {EN.panel.timelineHeading}
                 </Heading>
-                <Button
-                  appearance="subtle"
-                  spacing="compact"
-                  onClick={() => setShowRecurrenceReview(false)}
-                >
-                  {EN.app.close}
-                </Button>
+                <Text size="small" color="color.text.subtle">
+                  {EN.panel.timelineCount(filteredTimeline.length)}
+                </Text>
               </Inline>
 
-              <Box xcss={sunkenBoxStyle}>
-                <Stack space="space.050">
-                  <Text size="small" weight="semibold" color="color.text.subtle">
-                    {EN.panel.recurrencePriorLabel}
-                  </Text>
-                  {vm.challengedInfo.latestEvidenceUrl ? (
-                    <Link href={vm.challengedInfo.latestEvidenceUrl} openNewTab>
-                      {vm.challengedInfo.latestEvidenceTitle}
-                    </Link>
-                  ) : (
-                    <Text size="small" weight="semibold">
-                      {vm.challengedInfo.latestEvidenceTitle}
-                    </Text>
-                  )}
-                  <Text size="small" color="color.text.subtle">
-                    Verified on {vm.challengedInfo.latestVerifiedAt}
-                  </Text>
-                </Stack>
-              </Box>
-
-              <Box xcss={sunkenBoxStyle}>
-                <Stack space="space.050">
-                  <Text size="small" weight="semibold" color="color.text.subtle">
-                    {EN.panel.recurrenceNewLabel}
-                  </Text>
-                  {vm.challengedInfo.recurrences.map((rec) => (
-                    <Inline key={rec.key} space="space.075" alignBlock="center" shouldWrap>
-                      <Lozenge appearance="removed">{rec.key}</Lozenge>
-                      {rec.priority && <Badge>{rec.priority}</Badge>}
-                      <Text size="small">
-                        {rec.summary || 'Recurrence'} ({rec.occurredAt || '—'})
-                      </Text>
-                    </Inline>
-                  ))}
-                </Stack>
-              </Box>
-
-              {vm.canOpenEvidenceModal && !isSyncLocked && (
-                <Inline space="space.100" shouldWrap>
+              {timelineFilter !== 'all' && (
+                <Inline spread="space-between" alignBlock="center" shouldWrap>
+                  <Lozenge appearance="inprogress">
+                    {timelineFilter === 'incident'
+                      ? EN.panel.timelineFilterIncidents
+                      : EN.panel.timelineFilterActions}
+                  </Lozenge>
                   <Button
-                    appearance="primary"
-                    onClick={() => openAddEvidenceModal({ replacement: true })}
+                    appearance="subtle"
+                    spacing="compact"
+                    onClick={() => setTimelineFilter('all')}
                   >
-                    {EN.panel.addReplacementBtn}
-                  </Button>
-                  <Button appearance="subtle" onClick={() => setOpenHistorySection(true)}>
-                    {EN.scenarios.viewEvidence.primaryCta}
+                    {EN.panel.timelineFilterReset}
                   </Button>
                 </Inline>
               )}
-            </Stack>
-          </Box>
-        )}
 
-        {/* 4. Inline Classification when Unconfirmed */}
-        {vm.showInlineClassification && (
-          <ClassificationSection
-            issueKey={issue.key}
-            confirmationState={confirmationState}
-            suggestedClasses={suggestedClasses}
-            onUpdated={handleClassUpdated}
-          />
-        )}
-
-        {/* 5. Supporting Reasons */}
-        {vm.supportingReasons.length > 0 && (
-          <Box xcss={surfaceCardStyle}>
-            <Stack grow="fill" space="space.075">
-              <Heading size="xsmall" as="h4">
-                {EN.panel.whyHeading}
-              </Heading>
-              {vm.supportingReasons.map((reason, idx) => (
-                <Text key={idx} size="small">
-                  • {reason}
-                </Text>
-              ))}
-            </Stack>
-          </Box>
-        )}
-
-        {/* 6. Compact Single-Column Learning Timeline */}
-        <Box xcss={surfaceCardStyle}>
-          <Stack grow="fill" space="space.100">
-            <Inline spread="space-between" alignBlock="center">
-              <Heading size="xsmall" as="h4">
-                {EN.panel.timelineHeading}
-              </Heading>
-              <Badge>{filteredTimeline.length}</Badge>
-            </Inline>
-
-            {timelineFilter !== 'all' && (
-              <Inline spread="space-between" alignBlock="center" shouldWrap>
-                <Lozenge appearance="inprogress">
-                  {timelineFilter === 'incident'
-                    ? EN.panel.timelineFilterIncidents
-                    : EN.panel.timelineFilterActions}
-                </Lozenge>
-                <Button
-                  appearance="subtle"
-                  spacing="compact"
-                  onClick={() => setTimelineFilter('all')}
-                >
-                  {EN.panel.timelineFilterReset}
-                </Button>
-              </Inline>
-            )}
-
-            {filteredTimeline.length === 0 ? (
-              <Text size="small" color="color.text.subtle">
-                {timelineFilter === 'all'
-                  ? EN.panel.timelineEmpty
-                  : EN.panel.timelineEmptyFiltered}
-              </Text>
-            ) : (
-              <Stack grow="fill" space="space.075">
-                {visibleTimeline.map((item) => (
-                  <Box key={item.key} xcss={timelineItemStyle}>
-                    <Stack grow="fill" space="space.050">
-                      <Inline spread="space-between" alignBlock="center" shouldWrap>
-                        <Inline space="space.075" alignBlock="center" shouldWrap>
-                          <Lozenge appearance={item.badgeAppearance}>{item.badgeLabel}</Lozenge>
-                          <Text size="small" color="color.text.subtle">
-                            {item.date}
-                          </Text>
-                        </Inline>
-                        {item.statusLabel && (
-                          <Lozenge appearance={item.statusAppearance}>{item.statusLabel}</Lozenge>
-                        )}
-                      </Inline>
-                      {item.url && !item.isRestricted ? (
-                        <Link href={item.url} openNewTab>
-                          {item.title}
-                        </Link>
-                      ) : (
-                        <Text size="small" weight={item.isRestricted ? 'regular' : 'medium'}>
-                          {item.title}
-                        </Text>
-                      )}
-                      {item.note && (
-                        <Text size="small" color="color.text.subtle">
-                          {item.note}
-                        </Text>
-                      )}
-                    </Stack>
-                  </Box>
-                ))}
-
-                {filteredTimeline.length > 6 && (
-                  <Button
-                    appearance="subtle"
-                    onClick={() => setShowAllTimeline((prev) => !prev)}
-                  >
-                    {showAllTimeline
-                      ? EN.panel.timelineCollapse
-                      : EN.panel.timelineShowAll(filteredTimeline.length)}
-                  </Button>
-                )}
-              </Stack>
-            )}
-          </Stack>
-        </Box>
-
-        {/* 7a. Disclosure: Failure class & control */}
-        {!vm.showInlineClassification && (
-          <Box xcss={disclosureBoxStyle}>
-            <Stack grow="fill" space="space.100">
-              <Inline spread="space-between" alignBlock="center" shouldWrap>
-                <Button
-                  appearance="subtle"
-                  spacing="compact"
-                  onClick={() => setOpenClassSection((prev) => !prev)}
-                >
-                  {`${openClassSection ? '▾' : '▸'} ${EN.panel.classSectionTitle}`}
-                </Button>
+              {filteredTimeline.length === 0 ? (
                 <Text size="small" color="color.text.subtle">
-                  {issue.failureClass?.name || EN.panel.unconfirmedClassText}
+                  {timelineFilter === 'all'
+                    ? EN.panel.timelineEmpty
+                    : EN.panel.timelineEmptyFiltered}
                 </Text>
-              </Inline>
-
-              {openClassSection && (
-                <Stack grow="fill" space="space.100">
-                  <Inline space="space.100" alignBlock="center" shouldWrap>
-                    <Text size="small" weight="semibold">
-                      {EN.panel.failureClassLabel}:
-                    </Text>
-                    <Text size="small">
-                      {issue.failureClass?.name || EN.panel.unconfirmedClassText}
-                    </Text>
-                    {(issue.components || []).map((comp) => (
-                      <Tag key={comp} text={comp} color="blueLight" />
-                    ))}
-                  </Inline>
-
-                  {panelData.ruleEvaluation?.expectedControlId && (
-                    <Inline space="space.075" alignBlock="center" shouldWrap>
-                      <Text size="small" weight="semibold">
-                        {EN.panel.expectedControlLabel}:
-                      </Text>
-                      <Code>{panelData.ruleEvaluation.expectedControlId}</Code>
+              ) : (
+                <Stack grow="fill" space="space.050">
+                  {filteredTimeline.length > TIMELINE_COLLAPSE_LIMIT && (
+                    <Inline>
+                      <Button
+                        appearance="subtle"
+                        spacing="compact"
+                        iconBefore={showAllTimeline ? 'chevron-down' : 'chevron-right'}
+                        onClick={() => setShowAllTimeline((prev) => !prev)}
+                      >
+                        {showAllTimeline
+                          ? EN.panel.timelineCollapse
+                          : EN.panel.timelineShowEarlier(hiddenEarlierCount)}
+                      </Button>
                     </Inline>
                   )}
 
-                  {!editingClass ? (
-                    <Inline>
-                      <Button appearance="default" onClick={() => setEditingClass(true)}>
-                        {EN.panel.changeOrUndo}
-                      </Button>
-                    </Inline>
-                  ) : (
-                    <ClassificationSection
-                      issueKey={issue.key}
-                      confirmationState={confirmationState}
-                      suggestedClasses={suggestedClasses}
-                      onUpdated={handleClassUpdated}
-                      onCancelEdit={() => setEditingClass(false)}
-                    />
+                  {visibleTimeline.map((item) => (
+                    <Box key={item.key} xcss={timelineRowStyle}>
+                      <Inline space="space.150" alignBlock="start">
+                        <Icon
+                          glyph={item.iconGlyph}
+                          color={item.iconColor}
+                          size="small"
+                          label=""
+                        />
+                        <Stack grow="fill" space="space.025">
+                          <Inline spread="space-between" alignBlock="center" shouldWrap>
+                            <Text size="small" color="color.text.subtle">
+                              {`${item.date} · ${item.badgeLabel}`}
+                            </Text>
+                            {item.statusLabel && (
+                              <Lozenge appearance={item.statusAppearance}>
+                                {item.statusLabel}
+                              </Lozenge>
+                            )}
+                          </Inline>
+                          {item.url && !item.isRestricted ? (
+                            <Link href={item.url} openNewTab>
+                              {item.title}
+                            </Link>
+                          ) : (
+                            <Text size="small" weight={item.isRestricted ? 'regular' : 'semibold'}>
+                              {item.title}
+                            </Text>
+                          )}
+                          {item.note && (
+                            <Text size="small" color="color.text.subtle">
+                              {item.note}
+                            </Text>
+                          )}
+                        </Stack>
+                      </Inline>
+                    </Box>
+                  ))}
+
+                  {vm.awaitingVerification && timelineFilter === 'all' && (
+                    <Box xcss={timelineRowStyle}>
+                      <Inline space="space.150" alignBlock="center">
+                        <Icon
+                          glyph="clock"
+                          color="color.icon.warning"
+                          size="small"
+                          label=""
+                        />
+                        <Text size="small" color="color.text.subtle">
+                          {EN.panel.timelineAwaitingVerification}
+                        </Text>
+                      </Inline>
+                    </Box>
                   )}
                 </Stack>
               )}
             </Stack>
           </Box>
-        )}
 
-        {/* 7b. Disclosure: Immutable Evidence History & Revocation */}
-        <Box xcss={disclosureBoxStyle}>
+          {/* 8. Expandable Assessment Details (Progressive Disclosure, Hairline Dividers) */}
           <Stack grow="fill" space="space.100">
-            <Inline spread="space-between" alignBlock="center" shouldWrap>
-              <Button
-                appearance="subtle"
-                spacing="compact"
-                onClick={() => setOpenHistorySection((prev) => !prev)}
-              >
-                {`${openHistorySection ? '▾' : '▸'} ${EN.panel.historySectionTitle(
-                  vm.auditHistory.length,
-                )}`}
-              </Button>
-              {vm.canOpenEvidenceModal && !isSyncLocked && (
-                <Button
-                  appearance="subtle"
-                  spacing="compact"
-                  onClick={() => openAddEvidenceModal({ replacement: false })}
-                >
-                  {EN.scenarios.addEvidence.primaryCta}
-                </Button>
-              )}
-            </Inline>
-
-            {openHistorySection && (
-              <Stack grow="fill" space="space.100">
-                {vm.auditHistory.length === 0 ? (
-                  <Text size="small" color="color.text.subtle">
-                    {EN.panel.historyEmpty}
-                  </Text>
-                ) : (
-                  vm.auditHistory.map((entry) => (
-                    <Box
-                      key={entry.key}
-                      xcss={entry.revocation ? auditEntryRevokedStyle : auditEntryActiveStyle}
+            {/* 8a. Why this status */}
+            {vm.supportingReasons.length > 0 && (
+              <Box xcss={disclosureRowStyle}>
+                <Stack grow="fill" space="space.075">
+                  <Inline spread="space-between" alignBlock="center" shouldWrap>
+                    <Button
+                      appearance="subtle"
+                      spacing="compact"
+                      iconBefore={openWhySection ? 'chevron-down' : 'chevron-right'}
+                      onClick={() => setOpenWhySection((prev) => !prev)}
                     >
-                      <Stack space="space.075">
-                        <Inline spread="space-between" alignBlock="center" shouldWrap>
-                          <Inline space="space.075" alignBlock="center" shouldWrap>
-                            <Lozenge appearance={entry.resultAppearance}>
-                              {entry.revocation ? EN.panel.historyRevokedBadge : entry.result}
-                            </Lozenge>
-                            <Lozenge appearance="default">{entry.sourceLabel}</Lozenge>
-                          </Inline>
-                          {entry.canRevoke && !isSyncLocked && (
-                            <Button appearance="subtle" onClick={() => setRevokeTarget(entry)}>
-                              {EN.panel.revokeBtn}
-                            </Button>
-                          )}
-                        </Inline>
+                      {EN.panel.whyHeading}
+                    </Button>
+                    <Badge>{vm.supportingReasons.length}</Badge>
+                  </Inline>
 
-                        {entry.url ? (
-                          <Link href={entry.url} openNewTab>
-                            {entry.title}
-                          </Link>
-                        ) : (
-                          <Text weight="semibold">{entry.title}</Text>
-                        )}
-
-                        <Inline space="space.075" alignBlock="center" shouldWrap>
-                          {entry.actionKey && <Code>{entry.actionKey}</Code>}
-                          {entry.controlId && <Code>{entry.controlId}</Code>}
-                          {entry.runId && (
-                            <Text size="small" color="color.text.subtle">
-                              {EN.panel.historyRunIdLabel}: {entry.runId}
-                            </Text>
-                          )}
-                        </Inline>
-
-                        <Text size="small" color="color.text.subtle">
-                          {EN.panel.historyExecutedLabel}: {entry.executedDisplay} ·{' '}
-                          {EN.panel.historyRecordedLabel}: {entry.confirmedDisplay}
+                  {openWhySection && (
+                    <Stack grow="fill" space="space.050">
+                      {vm.supportingReasons.map((reason, idx) => (
+                        <Text key={idx} size="small" color="color.text.subtle">
+                          • {reason}
                         </Text>
+                      ))}
+                    </Stack>
+                  )}
+                </Stack>
+              </Box>
+            )}
 
-                        <Inline space="space.150" alignBlock="center" shouldWrap>
-                          <Text size="small">
-                            {EN.panel.historyReviewerLabel}: {entry.reviewer}
+            {/* 8b. Failure class & control */}
+            {!vm.showInlineClassification && (
+              <Box xcss={disclosureRowStyle}>
+                <Stack grow="fill" space="space.100">
+                  <Inline spread="space-between" alignBlock="center" shouldWrap>
+                    <Button
+                      appearance="subtle"
+                      spacing="compact"
+                      iconBefore={openClassSection ? 'chevron-down' : 'chevron-right'}
+                      onClick={() => setOpenClassSection((prev) => !prev)}
+                    >
+                      {EN.panel.classSectionTitle}
+                    </Button>
+                    <Text size="small" color="color.text.subtle">
+                      {issue.failureClass?.name || EN.panel.unconfirmedClassText}
+                    </Text>
+                  </Inline>
+
+                  {openClassSection && (
+                    <Stack grow="fill" space="space.100">
+                      <Inline space="space.100" alignBlock="center" shouldWrap>
+                        <Text size="small" weight="semibold">
+                          {EN.panel.failureClassLabel}:
+                        </Text>
+                        <Text size="small">
+                          {issue.failureClass?.name || EN.panel.unconfirmedClassText}
+                        </Text>
+                        {(issue.components || []).map((comp) => (
+                          <Tag key={comp} text={comp} color="blueLight" />
+                        ))}
+                      </Inline>
+
+                      {panelData.ruleEvaluation?.expectedControlId && (
+                        <Inline space="space.075" alignBlock="center" shouldWrap>
+                          <Text size="small" weight="semibold">
+                            {EN.panel.expectedControlLabel}:
                           </Text>
-                          <Inline space="space.050" alignBlock="center">
-                            <Text size="small" color="color.text.subtle">
-                              {EN.panel.historyActorLabel}:
-                            </Text>
-                            <ActorDisplay accountId={entry.confirmedBy} />
-                          </Inline>
+                          <Tooltip content={EN.panel.expectedControlLabel}>
+                            <Code>{panelData.ruleEvaluation.expectedControlId}</Code>
+                          </Tooltip>
                         </Inline>
+                      )}
 
-                        {entry.revocation && (
-                          <SectionMessage
-                            appearance="warning"
-                            title={`${EN.panel.historyRevokedBadge} · ${entry.revocation.atDisplay}`}
-                          >
-                            <Stack space="space.050">
+                      {!editingClass ? (
+                        <Inline>
+                          <Button appearance="default" onClick={() => setEditingClass(true)}>
+                            {EN.panel.changeOrUndo}
+                          </Button>
+                        </Inline>
+                      ) : (
+                        <ClassificationSection
+                          issueKey={issue.key}
+                          confirmationState={confirmationState}
+                          suggestedClasses={suggestedClasses}
+                          onUpdated={handleClassUpdated}
+                          onCancelEdit={() => setEditingClass(false)}
+                        />
+                      )}
+                    </Stack>
+                  )}
+                </Stack>
+              </Box>
+            )}
+
+            {/* 8c. Immutable Evidence History & Revocation */}
+            <Box xcss={disclosureRowStyle}>
+              <Stack grow="fill" space="space.100">
+                <Inline spread="space-between" alignBlock="center" shouldWrap>
+                  <Button
+                    appearance="subtle"
+                    spacing="compact"
+                    iconBefore={openHistorySection ? 'chevron-down' : 'chevron-right'}
+                    onClick={() => setOpenHistorySection((prev) => !prev)}
+                  >
+                    {EN.panel.historySectionTitle(vm.auditHistory.length)}
+                  </Button>
+                  {vm.canOpenEvidenceModal && !isSyncLocked && (
+                    <Button
+                      appearance="subtle"
+                      spacing="compact"
+                      iconBefore="add"
+                      onClick={() => openAddEvidenceModal({ replacement: false })}
+                    >
+                      {EN.scenarios.addEvidence.primaryCta}
+                    </Button>
+                  )}
+                </Inline>
+
+                {openHistorySection && (
+                  <Stack grow="fill" space="space.100">
+                    {vm.auditHistory.length === 0 ? (
+                      <Text size="small" color="color.text.subtle">
+                        {EN.panel.historyEmpty}
+                      </Text>
+                    ) : (
+                      vm.auditHistory.map((entry) => (
+                        <Box
+                          key={entry.key}
+                          xcss={entry.revocation ? auditEntryRevokedStyle : auditEntryActiveStyle}
+                        >
+                          <Stack space="space.075">
+                            <Inline spread="space-between" alignBlock="center" shouldWrap>
+                              <Inline space="space.075" alignBlock="center" shouldWrap>
+                                <Lozenge appearance={entry.resultAppearance}>
+                                  {entry.revocation ? EN.panel.historyRevokedBadge : entry.result}
+                                </Lozenge>
+                                <Lozenge appearance="default">{entry.sourceLabel}</Lozenge>
+                              </Inline>
+                              {entry.canRevoke && !isSyncLocked && (
+                                <Button appearance="subtle" onClick={() => setRevokeTarget(entry)}>
+                                  {EN.panel.revokeBtn}
+                                </Button>
+                              )}
+                            </Inline>
+
+                            {entry.url ? (
+                              <Link href={entry.url} openNewTab>
+                                {entry.title}
+                              </Link>
+                            ) : (
+                              <Text weight="semibold">{entry.title}</Text>
+                            )}
+
+                            <Inline space="space.075" alignBlock="center" shouldWrap>
+                              {entry.actionKey && <Code>{entry.actionKey}</Code>}
+                              {entry.controlId && <Code>{entry.controlId}</Code>}
+                              {entry.runId && (
+                                <Text size="small" color="color.text.subtle">
+                                  {EN.panel.historyRunIdLabel}: {entry.runId}
+                                </Text>
+                              )}
+                            </Inline>
+
+                            <Text size="small" color="color.text.subtle">
+                              {EN.panel.historyExecutedLabel}: {entry.executedDisplay} ·{' '}
+                              {EN.panel.historyRecordedLabel}: {entry.confirmedDisplay}
+                            </Text>
+
+                            <Inline space="space.150" alignBlock="center" shouldWrap>
                               <Text size="small">
-                                {EN.panel.historyRevokedReasonLabel}: {entry.revocation.reason}
+                                {EN.panel.historyReviewerLabel}: {entry.reviewer}
                               </Text>
                               <Inline space="space.050" alignBlock="center">
                                 <Text size="small" color="color.text.subtle">
-                                  {EN.panel.historyRevokedByLabel}:
+                                  {EN.panel.historyActorLabel}:
                                 </Text>
-                                <ActorDisplay accountId={entry.revocation.by} />
+                                <ActorDisplay accountId={entry.confirmedBy} />
                               </Inline>
-                            </Stack>
-                          </SectionMessage>
-                        )}
-                      </Stack>
-                    </Box>
-                  ))
+                            </Inline>
+
+                            {entry.revocation && (
+                              <SectionMessage
+                                appearance="warning"
+                                title={`${EN.panel.historyRevokedBadge} · ${entry.revocation.atDisplay}`}
+                              >
+                                <Stack space="space.050">
+                                  <Text size="small">
+                                    {EN.panel.historyRevokedReasonLabel}: {entry.revocation.reason}
+                                  </Text>
+                                  <Inline space="space.050" alignBlock="center">
+                                    <Text size="small" color="color.text.subtle">
+                                      {EN.panel.historyRevokedByLabel}:
+                                    </Text>
+                                    <ActorDisplay accountId={entry.revocation.by} />
+                                  </Inline>
+                                </Stack>
+                              </SectionMessage>
+                            )}
+                          </Stack>
+                        </Box>
+                      ))
+                    )}
+                  </Stack>
                 )}
               </Stack>
-            )}
-          </Stack>
-        </Box>
+            </Box>
 
-        {/* 7c. Disclosure: Rovo Assistant (Optional secondary workflow) */}
-        <Box xcss={disclosureBoxStyle}>
-          <Stack grow="fill" space="space.075">
-            <Inline spread="space-between" alignBlock="center" shouldWrap>
-              <Button
-                appearance="subtle"
-                spacing="compact"
-                onClick={() => setOpenRovoSection((prev) => !prev)}
-              >
-                {`${openRovoSection ? '▾' : '▸'} ${EN.panel.rovoSectionTitle}`}
-              </Button>
-              <Text size="small" color="color.text.subtle">
-                Optional Jira Chat helper
-              </Text>
-            </Inline>
+            {/* 8d. Rovo Assistant (Optional secondary workflow) */}
+            <Box xcss={disclosureRowStyle}>
+              <Stack grow="fill" space="space.075">
+                <Inline spread="space-between" alignBlock="center" shouldWrap>
+                  <Button
+                    appearance="subtle"
+                    spacing="compact"
+                    iconBefore={openRovoSection ? 'chevron-down' : 'chevron-right'}
+                    onClick={() => setOpenRovoSection((prev) => !prev)}
+                  >
+                    {EN.panel.rovoSectionTitle}
+                  </Button>
+                  <Text size="small" color="color.text.subtle">
+                    Optional Jira Chat helper
+                  </Text>
+                </Inline>
 
-            {openRovoSection && (
-              <Stack space="space.075">
-                <Text size="small" color="color.text.subtle">
-                  {EN.panel.rovoSectionHint}
-                </Text>
-                <Code>{EN.panel.rovoPromptTimeline(issue.key)}</Code>
-                <Code>{EN.panel.rovoPromptRunbook(issue.key)}</Code>
+                {openRovoSection && (
+                  <Stack space="space.075">
+                    <Text size="small" color="color.text.subtle">
+                      {EN.panel.rovoSectionHint}
+                    </Text>
+                    <Code>{EN.panel.rovoPromptTimeline(issue.key)}</Code>
+                    <Code>{EN.panel.rovoPromptRunbook(issue.key)}</Code>
+                  </Stack>
+                )}
               </Stack>
-            )}
+            </Box>
           </Stack>
-        </Box>
-      </Stack>
+        </Stack>
+      </Box>
 
       {/* Modals */}
       <EvidenceModal
