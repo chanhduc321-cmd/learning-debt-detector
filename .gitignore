@@ -14,3 +14,11 @@ Thumbs.db
 # Seed script secrets and output
 scripts/seed/.env.seed
 scripts/seed/seed-output.json
+
+# Local agent guidance, design reviews and prototype assets
+/AGENTS.md
+/UX-CONTRACT.md
+/docs/ux-*.md
+/docs/ux-*.html
+/docs/screenshots/before-*
+/skills/rovo-skill/SKILL.md

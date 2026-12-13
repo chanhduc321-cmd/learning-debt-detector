@@ -4,7 +4,7 @@
  * Failure class confirmation, cross-project lookup, duplicate-safe creation,
  * and Change / Undo controls (`UX-02A`, `P1-03`).
  *
- * Calls `getEditPermission()` with no payload per `UX-CONTRACT.md`, keeps all
+ * Calls `getEditPermission()` without a payload, keeps all
  * mutation buttons & handlers locked until `allowed === true`, and exposes
  * explicit retry feedback on permission check failure.
  * -----------------------------------------------------------------------------
