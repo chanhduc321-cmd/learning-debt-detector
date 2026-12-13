@@ -1,0 +1,975 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Learning Debt Detector · Enterprise ADS Interactive Prototype (UX-01A)</title>
+  <style>
+    :root {
+      --bg-page: #F7F8F9;
+      --surface: #FFFFFF;
+      --surface-sunken: #F1F2F4;
+      --surface-raised: #FFFFFF;
+      --border: #DCDFE4;
+      --border-bold: #8590A2;
+      --text: #172B4D;
+      --text-subtle: #44546F;
+      --text-subtlest: #626F86;
+      --brand: #0C66E4;
+      --brand-hover: #0055CC;
+      --brand-text: #FFFFFF;
+      --danger-bg: #FFECEB;
+      --danger-border: #F87168;
+      --danger-text: #AE2E24;
+      --warning-bg: #FFF7D6;
+      --warning-border: #F5CD47;
+      --warning-text: #7F5F01;
+      --success-bg: #DCFFF1;
+      --success-border: #4BCE97;
+      --success-text: #216E4E;
+      --info-bg: #E9F2FF;
+      --info-border: #579DFF;
+      --info-text: #0055CC;
+      --neutral-bg: #F1F2F4;
+      --neutral-text: #44546F;
+      --shadow-raised: 0 1px 2px rgba(9, 30, 66, 0.08), 0 0 1px rgba(9, 30, 66, 0.14);
+      --shadow-modal: 0 8px 24px rgba(9, 30, 66, 0.25);
+      --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen, Ubuntu, "Fira Sans", "Droid Sans", "Helvetica Neue", sans-serif;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    html[data-theme="dark"] {
+      --bg-page: #1D2125;
+      --surface: #22272B;
+      --surface-sunken: #161A1D;
+      --surface-raised: #282E33;
+      --border: #38414A;
+      --border-bold: #738496;
+      --text: #B6C2CF;
+      --text-subtle: #9FADBC;
+      --text-subtlest: #8C9BAB;
+      --brand: #579DFF;
+      --brand-hover: #85B8FF;
+      --brand-text: #1D2125;
+      --danger-bg: #42221F;
+      --danger-border: #AE2E24;
+      --danger-text: #FD9891;
+      --warning-bg: #332E1B;
+      --warning-border: #7F5F01;
+      --warning-text: #F5CD47;
+      --success-bg: #1C3329;
+      --success-border: #216E4E;
+      --success-text: #7EE2B8;
+      --info-bg: #1C2B41;
+      --info-border: #0055CC;
+      --info-text: #85B8FF;
+      --neutral-bg: #2C333A;
+      --neutral-text: #B6C2CF;
+      --shadow-raised: 0 1px 2px rgba(0,0,0,0.45), 0 0 1px rgba(0,0,0,0.6);
+      --shadow-modal: 0 12px 32px rgba(0,0,0,0.65);
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: var(--font);
+      background: var(--bg-page);
+      color: var(--text);
+      font-size: 14px;
+      line-height: 1.45;
+    }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 20px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .topbar-title {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 600;
+      font-size: 15px;
+    }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      text-decoration: none;
+    }
+    .btn:hover { background: var(--surface-sunken); }
+    .btn:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+    .btn-primary { background: var(--brand); color: var(--brand-text); border-color: transparent; }
+    .btn-primary:hover { background: var(--brand-hover); }
+    .btn-danger { background: var(--danger-text); color: #fff; border-color: transparent; }
+    .btn-subtle { border-color: transparent; background: transparent; color: var(--text-subtle); }
+    .btn-subtle:hover { background: var(--surface-sunken); color: var(--text); }
+    .btn-active { background: var(--info-bg); color: var(--info-text); border-color: var(--info-border); }
+
+    .workspace {
+      max-width: 1220px;
+      margin: 20px auto;
+      padding: 0 20px 48px;
+      display: grid;
+      gap: 20px;
+    }
+
+    .frame-narrow {
+      max-width: 390px;
+      margin: 0 auto;
+      width: 100%;
+    }
+    .frame-wide {
+      width: 100%;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 16px;
+      box-shadow: var(--shadow-raised);
+    }
+
+    .verdict {
+      border-radius: 8px;
+      padding: 16px;
+      border: 1px solid var(--border);
+      display: grid;
+      gap: 12px;
+    }
+    .verdict-danger { background: var(--danger-bg); border-color: var(--danger-border); }
+    .verdict-warning { background: var(--warning-bg); border-color: var(--warning-border); }
+    .verdict-success { background: var(--success-bg); border-color: var(--success-border); }
+    .verdict-info { background: var(--info-bg); border-color: var(--info-border); }
+    .verdict-neutral { background: var(--surface-sunken); border-color: var(--border); }
+
+    .lozenge {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      text-transform: uppercase;
+    }
+    .loz-danger { background: var(--danger-text); color: #fff; }
+    .loz-warning { background: var(--warning-border); color: #172B4D; }
+    .loz-success { background: var(--success-text); color: #fff; }
+    .loz-info { background: var(--info-text); color: #fff; }
+    .loz-neutral { background: var(--neutral-bg); color: var(--neutral-text); border: 1px solid var(--border); }
+
+    .next-step {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 12px;
+      display: grid;
+      gap: 8px;
+    }
+
+    .row-between { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .row-wrap { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .stack-sm { display: grid; gap: 6px; }
+    .stack-md { display: grid; gap: 12px; }
+    .muted { color: var(--text-subtle); font-size: 13px; }
+    .micro { color: var(--text-subtlest); font-size: 12px; }
+    code {
+      font-family: var(--mono);
+      font-size: 12px;
+      padding: 1px 6px;
+      border-radius: 4px;
+      background: var(--surface-sunken);
+      border: 1px solid var(--border);
+    }
+
+    .progress-track {
+      height: 6px;
+      background: var(--surface-sunken);
+      border-radius: 999px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+    }
+    .progress-fill { height: 100%; background: var(--brand); }
+
+    .timeline-item {
+      display: grid;
+      grid-template-columns: 84px 1fr auto;
+      gap: 8px;
+      align-items: start;
+      padding: 8px 0;
+      border-bottom: 1px solid var(--border);
+    }
+    .timeline-item:last-child { border-bottom: none; }
+
+    .disclosure {
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: var(--surface);
+    }
+    .disclosure-btn {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 12px;
+      background: transparent;
+      border: none;
+      color: var(--text);
+      font-weight: 600;
+      font-size: 13px;
+      cursor: pointer;
+      text-align: left;
+    }
+    .disclosure-btn:hover { background: var(--surface-sunken); }
+    .disclosure-body { padding: 12px; border-top: 1px solid var(--border); display: grid; gap: 10px; }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 12px;
+    }
+    .kpi-tile {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px 14px;
+      cursor: pointer;
+      text-align: left;
+    }
+    .kpi-tile:hover { border-color: var(--brand); }
+    .kpi-num { font-size: 24px; font-weight: 700; margin-top: 4px; }
+
+    table { width: 100%; border-collapse: collapse; }
+    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { font-size: 12px; color: var(--text-subtlest); font-weight: 600; text-transform: uppercase; letter-spacing: 0.02em; }
+    .nested-actions {
+      background: var(--surface-sunken);
+      padding: 10px 14px;
+      border-radius: 6px;
+      margin-top: 6px;
+      display: grid;
+      gap: 8px;
+    }
+
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(9, 30, 66, 0.54);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 50;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      width: 100%;
+      max-width: 560px;
+      max-height: 90vh;
+      overflow-y: auto;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      box-shadow: var(--shadow-modal);
+    }
+    .modal-header { padding: 16px 20px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; }
+    .modal-body { padding: 16px 20px; display: grid; gap: 14px; }
+    .modal-footer { padding: 12px 20px; border-top: 1px solid var(--border); display: flex; justify-content: flex-end; gap: 8px; }
+
+    .field { display: grid; gap: 4px; }
+    .field label { font-size: 12px; font-weight: 600; color: var(--text-subtle); }
+    .field input, .field select, .field textarea {
+      padding: 7px 10px;
+      border: 1px solid var(--border-bold);
+      border-radius: 4px;
+      background: var(--surface);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 14px;
+    }
+    .field-error { color: var(--danger-text); font-size: 12px; font-weight: 500; }
+    .field-invalid input, .field-invalid select, .field-invalid textarea { border-color: var(--danger-text); }
+
+    @media (max-width: 720px) {
+      .hide-narrow { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-title">
+      <span>Learning Debt Detector</span>
+      <span class="lozenge loz-neutral">UX-01A ADS Prototype</span>
+    </div>
+    <div class="controls">
+      <button class="btn btn-active" id="view-panel-btn" onclick="setView('panel')">Issue Panel (1-col)</button>
+      <button class="btn" id="view-dash-btn" onclick="setView('dashboard')">Project Dashboard</button>
+      <button class="btn" id="width-btn" onclick="toggleNarrow()">Width: Desktop</button>
+      <button class="btn" id="theme-btn" onclick="toggleTheme()">Theme: Light</button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- Scenario switcher for Issue Panel -->
+    <section id="panel-controls" class="card">
+      <div class="row-between">
+        <div>
+          <strong>Panel Scenario (§3.1 · 6 States)</strong>
+          <div class="micro">Verify 10-second verdict readability, single primary CTA, Manual attestation badge, and Modal flow.</div>
+        </div>
+        <div class="row-wrap" id="scenario-buttons"></div>
+      </div>
+    </section>
+
+    <!-- ISSUE PANEL PROTOTYPE -->
+    <section id="panel-view" class="frame-narrow">
+      <div class="card stack-md" id="panel-root"></div>
+    </section>
+
+    <!-- DASHBOARD PROTOTYPE -->
+    <section id="dashboard-view" class="frame-wide" style="display:none;">
+      <div class="stack-md" id="dashboard-root"></div>
+    </section>
+  </main>
+
+  <!-- ADD / REPLACE EVIDENCE MODAL -->
+  <div class="modal-backdrop" id="evidence-modal" role="dialog" aria-modal="true" aria-labelledby="ev-modal-title">
+    <div class="modal">
+      <div class="modal-header">
+        <strong id="ev-modal-title">Add verification evidence</strong>
+        <button class="btn btn-subtle" onclick="closeEvidenceModal()" aria-label="Close modal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="ev-summary-error" class="verdict verdict-danger" style="display:none;"></div>
+        <div class="field">
+          <label for="ev-action">Corrective action *</label>
+          <select id="ev-action" onchange="onModalActionChange()">
+            <option value="INC-3">INC-3 · Add circuit breaker and exponential backoff to Stripe client</option>
+            <option value="INC-14">INC-14 · Alert on Stripe retry exhaustion</option>
+          </select>
+          <span class="micro">Changing action updates Control ID and resets draft inputs.</span>
+        </div>
+
+        <div class="field" id="wrap-url">
+          <label for="ev-url">Evidence URL *</label>
+          <input id="ev-url" placeholder="https://ci.example.com/fault-injection/88" />
+          <span class="field-error" id="err-url"></span>
+        </div>
+        <div class="row-wrap" style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+          <div class="field" id="wrap-runId">
+            <label for="ev-runId">Test run ID *</label>
+            <input id="ev-runId" placeholder="payment-service/88" />
+            <span class="field-error" id="err-runId"></span>
+          </div>
+          <div class="field" id="wrap-controlId">
+            <label for="ev-controlId">Control ID *</label>
+            <input id="ev-controlId" value="stripe-circuit-breaker" />
+            <span class="field-error" id="err-controlId"></span>
+          </div>
+        </div>
+        <div class="field" id="wrap-title">
+          <label for="ev-title">Evidence title *</label>
+          <input id="ev-title" placeholder="Fault Injection #88 — Stripe 10s latency" />
+          <span class="field-error" id="err-title"></span>
+        </div>
+
+        <div class="row-wrap" style="display:grid; grid-template-columns:1fr 120px; gap:10px;">
+          <div class="field" id="wrap-date">
+            <label for="ev-date">Execution date *</label>
+            <input id="ev-date" type="date" value="2026-12-13" oninput="updateIsoPreview()" />
+            <span class="field-error" id="err-date"></span>
+          </div>
+          <div class="field" id="wrap-time">
+            <label for="ev-time">Time (HH:mm) *</label>
+            <input id="ev-time" placeholder="13:45" value="13:45" oninput="updateIsoPreview()" />
+            <span class="field-error" id="err-time"></span>
+          </div>
+        </div>
+        <div class="micro" id="iso-preview">Jira timezone: Asia/Ho_Chi_Minh · Will submit: <code>2026-12-13T13:45:00+07:00</code></div>
+
+        <div class="field" id="wrap-result">
+          <label>Verification result * <span class="micro">(Result reported by reviewer · Manual attestation)</span></label>
+          <div class="row-wrap">
+            <label style="font-weight:400;"><input type="radio" name="ev-result" value="PASS" /> PASS</label>
+            <label style="font-weight:400;"><input type="radio" name="ev-result" value="FAIL" /> FAIL</label>
+          </div>
+          <span class="field-error" id="err-result"></span>
+        </div>
+
+        <div class="field" id="wrap-reviewer">
+          <label for="ev-reviewer">Reviewer *</label>
+          <input id="ev-reviewer" placeholder="e.g. Engineering Lead" />
+          <span class="micro">Your Jira account is recorded separately as the confirming actor.</span>
+          <span class="field-error" id="err-reviewer"></span>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-subtle" onclick="closeEvidenceModal()">Cancel</button>
+        <button class="btn btn-primary" onclick="validatePrototypeModal()">Attach evidence</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- REVOKE MODAL -->
+  <div class="modal-backdrop" id="revoke-modal" role="dialog" aria-modal="true" aria-labelledby="rev-modal-title">
+    <div class="modal">
+      <div class="modal-header">
+        <strong id="rev-modal-title" style="color:var(--danger-text);">Revoke verification evidence</strong>
+        <button class="btn btn-subtle" onclick="closeRevokeModal()" aria-label="Close modal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="verdict verdict-warning">
+          <strong>Audit trail is immutable</strong>
+          <span class="muted">Revoking marks this record as revoked and preserves it in Evidence History. Rule status is re-evaluated immediately.</span>
+        </div>
+        <div class="field" id="wrap-rev-reason">
+          <label for="rev-reason">Revocation reason * (required)</label>
+          <textarea id="rev-reason" rows="3" placeholder="e.g. Test ran against mock stub instead of production-like latency threshold."></textarea>
+          <span class="field-error" id="err-rev-reason"></span>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-subtle" onclick="closeRevokeModal()">Cancel</button>
+        <button class="btn btn-danger" onclick="submitPrototypeRevoke()">Revoke evidence</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const SCENARIOS = [
+      {
+        id: 'needs_evidence',
+        label: 'Done · Not verified (INC-11)',
+        tone: 'verdict-warning',
+        lozClass: 'loz-warning',
+        lozText: 'Done · Not verified',
+        source: null,
+        headline: 'INC-11 was closed without verification evidence.',
+        reasons: ['INC-11 (cache-warmup-schema-check): Done without verification evidence.'],
+        nextTitle: 'Next step',
+        nextBody: 'Attach the verification test result for cache-warmup-schema-check.',
+        cta: 'Add evidence',
+        ctaAction: 'openEvidenceModal()',
+        issueKey: 'INC-11',
+        progress: null,
+        timeline: [
+          { date: '2026-12-13', kind: 'Action', loz: 'loz-info', text: 'INC-11: Add schema validation before cache warm-up', status: 'Done' },
+          { date: '2026-12-01', kind: 'Postmortem', loz: 'loz-neutral', text: 'Postmortem: Corrupted cache on deploy', status: 'Published' }
+        ],
+        history: []
+      },
+      {
+        id: 'unconfirmed',
+        label: 'Unconfirmed (INC-6)',
+        tone: 'verdict-info',
+        lozClass: 'loz-info',
+        lozText: 'Unconfirmed · Awaiting classification',
+        source: null,
+        headline: 'Confirm whether this incident belongs to an existing failure class.',
+        reasons: ['Suggested match from Payment Service: Stripe timeout after retry exhausted (INC-1, INC-4).'],
+        nextTitle: 'Next step',
+        nextBody: 'Confirm a failure class so related incidents, actions, and postmortems can be evaluated.',
+        cta: 'Confirm failure class',
+        ctaAction: 'alert("Confirmed Stripe timeout after retry exhausted!")',
+        issueKey: 'INC-6',
+        progress: null,
+        timeline: [{ date: '2026-12-13', kind: 'Incident', loz: 'loz-danger', text: 'INC-6: Payment service timeout on checkout', status: 'Open' }],
+        history: []
+      },
+      {
+        id: 'not_identified',
+        label: 'Recurring · No lesson (INC-9)',
+        tone: 'verdict-danger',
+        lozClass: 'loz-danger',
+        lozText: 'Recurring · No lesson recorded',
+        source: null,
+        headline: '2 recurring incidents without a linked postmortem.',
+        reasons: ['INC-9 and INC-10 share Webhook signature validation failure with 0 postmortems.'],
+        nextTitle: 'Next step',
+        nextBody: 'Review the recurring incidents and publish a postmortem defining preventive controls.',
+        cta: 'Review incidents',
+        ctaAction: 'alert("Opened related incidents view")',
+        issueKey: 'INC-10',
+        progress: null,
+        timeline: [
+          { date: '2026-12-10', kind: 'Incident', loz: 'loz-danger', text: 'INC-10: Partner webhook 401 errors after key rotation', status: 'Open' },
+          { date: '2026-11-03', kind: 'Incident', loz: 'loz-danger', text: 'INC-9: Partner webhook events dropped after secret rotation', status: 'Done' }
+        ],
+        history: []
+      },
+      {
+        id: 'verified',
+        label: 'Verified (INC-7)',
+        tone: 'verdict-success',
+        lozClass: 'loz-success',
+        lozText: 'Verified · 2/2 controls verified',
+        source: 'Manual attestation',
+        headline: 'All closed corrective actions have passing verification evidence.',
+        reasons: ['Verified on 2026-12-10 14:20 via Load Test #51 (reviewer: Tech Lead).'],
+        nextTitle: 'Verification status',
+        nextBody: 'Review recorded evidence or revoke if a flaw is discovered in the test.',
+        cta: 'View evidence',
+        ctaAction: 'toggleDisclosure("history")',
+        issueKey: 'INC-7',
+        progress: { done: 2, total: 2 },
+        timeline: [
+          { date: '2026-12-10', kind: 'Evidence', loz: 'loz-success', text: 'INC-8 · Load Test #51 — 2x peak traffic check', status: 'PASS' },
+          { date: '2026-11-28', kind: 'Action', loz: 'loz-info', text: 'INC-8: Cap pool size and add circuit breaker', status: 'Done' }
+        ],
+        history: [
+          { status: 'Active', title: 'Load Test #51 — 2x peak traffic pool ceiling check', runId: 'orders-api/51', reviewer: 'Tech Lead', actor: 'Chanh (Jira)', at: '2026-12-10 14:20 +07:00', source: 'Manual attestation' }
+        ]
+      },
+      {
+        id: 'challenged',
+        label: 'Challenged (INC-12)',
+        tone: 'verdict-danger',
+        lozClass: 'loz-danger',
+        lozText: 'Challenged · Verified, then recurred',
+        source: 'Manual attestation',
+        headline: 'A new incident (INC-12) occurred after the previous verification.',
+        reasons: ['Prior verification (Load Test #51 on 2026-12-10) did not prevent INC-12 on 2026-12-13.'],
+        nextTitle: 'Next step',
+        nextBody: 'Review the recurrence and attach newer passing evidence covering the new failure conditions.',
+        cta: 'Add replacement evidence',
+        ctaAction: 'openEvidenceModal()',
+        issueKey: 'INC-12',
+        progress: { done: 1, total: 2 },
+        timeline: [
+          { date: '2026-12-13', kind: 'Incident', loz: 'loz-danger', text: 'INC-12: Orders API 503 during flash sale spike', status: 'Open' },
+          { date: '2026-12-10', kind: 'Evidence', loz: 'loz-success', text: 'INC-8 · Load Test #51', status: 'PASS' }
+        ],
+        history: [
+          { status: 'Active', title: 'Load Test #51 — 2x peak traffic pool ceiling check', runId: 'orders-api/51', reviewer: 'Tech Lead', actor: 'Chanh (Jira)', at: '2026-12-10 14:20 +07:00', source: 'Manual attestation' },
+          { status: 'Revoked', title: 'Smoke Check #44 — local staging', runId: 'orders-api/44', reviewer: 'Dev Lead', actor: 'Chanh (Jira)', at: '2026-12-02 09:10 +07:00', source: 'Manual attestation', revokeReason: 'Tested at 1x load only; did not cover pool saturation.' }
+        ]
+      },
+      {
+        id: 'restricted',
+        label: 'Restricted (403)',
+        tone: 'verdict-neutral',
+        lozClass: 'loz-neutral',
+        lozText: 'Insufficient access',
+        source: null,
+        headline: 'Some linked Confluence pages cannot be read with your permissions.',
+        reasons: ['1 linked Confluence page is restricted. Restricted pages are not counted as missing lessons.'],
+        nextTitle: 'Next step',
+        nextBody: 'Request read access to the linked postmortem space, then refresh this panel.',
+        cta: 'Review access',
+        ctaAction: 'alert("Request space permission from project admin")',
+        issueKey: 'INC-6',
+        progress: null,
+        timeline: [
+          { date: '—', kind: 'Restricted', loz: 'loz-neutral', text: 'Restricted Confluence page (title and URL redacted)', status: 'No access' }
+        ],
+        history: []
+      }
+    ];
+
+    const DASH_ROWS = [
+      {
+        classId: 'db-pool',
+        name: 'Database connection pool exhaustion',
+        status: 'Challenged',
+        loz: 'loz-danger',
+        nextStep: 'Review recurrence',
+        signal: 'INC-12 recurred after Load Test #51',
+        due: 'Overdue since 2026-12-08',
+        targetKey: 'INC-12',
+        actions: [
+          { key: 'INC-8', summary: 'Cap pool size and add circuit breaker', control: 'db-pool-ceiling-circuit-breaker', status: 'Challenged', due: '2026-12-08' },
+          { key: 'INC-15', summary: 'Add connection leak alert threshold', control: 'db-pool-leak-alert', status: 'Pending evidence', due: 'No due date' }
+        ]
+      },
+      {
+        classId: 'stripe-timeout',
+        name: 'Stripe timeout after retry exhausted',
+        status: 'Applied · Not verified',
+        loz: 'loz-warning',
+        nextStep: 'Add evidence',
+        signal: '2 recurrences after INC-3 closed; runbook stale',
+        due: 'Overdue since 2026-12-10',
+        targetKey: 'INC-3',
+        actions: [
+          { key: 'INC-3', summary: 'Add circuit breaker & exponential backoff', control: 'stripe-circuit-breaker', status: 'Pending evidence', due: '2026-12-10' },
+          { key: 'INC-14', summary: 'Alert on retry exhaustion', control: 'stripe-retry-alert', status: 'Verified (Manual)', due: '2026-12-11' }
+        ]
+      },
+      {
+        classId: 'cache-warmup',
+        name: 'Corrupted cache warm-up on deploy',
+        status: 'Applied · Not verified',
+        loz: 'loz-warning',
+        nextStep: 'Add evidence',
+        signal: 'INC-11 closed without verification evidence',
+        due: 'No due date',
+        targetKey: 'INC-11',
+        actions: []
+      },
+      {
+        classId: 'webhook-sig',
+        name: 'Webhook signature validation failure',
+        status: 'Recurring · No lesson recorded',
+        loz: 'loz-danger',
+        nextStep: 'Review incidents',
+        signal: '2 recurring incidents (INC-9, INC-10), 0 postmortems',
+        due: 'No due date',
+        targetKey: 'INC-10',
+        actions: []
+      }
+    ];
+
+    let activeScenario = 'needs_evidence';
+    let dashFilter = 'needs_attention';
+    let expandedRow = 'db-pool';
+    let openDisclosures = { history: false, classControl: false, rovo: false };
+
+    function setView(v) {
+      document.getElementById('panel-view').style.display = v === 'panel' ? '' : 'none';
+      document.getElementById('panel-controls').style.display = v === 'panel' ? '' : 'none';
+      document.getElementById('dashboard-view').style.display = v === 'dashboard' ? '' : 'none';
+      document.getElementById('view-panel-btn').className = v === 'panel' ? 'btn btn-active' : 'btn';
+      document.getElementById('view-dash-btn').className = v === 'dashboard' ? 'btn btn-active' : 'btn';
+    }
+
+    function toggleNarrow() {
+      const panel = document.getElementById('panel-view');
+      const dash = document.getElementById('dashboard-view');
+      const btn = document.getElementById('width-btn');
+      const isNarrow = panel.classList.contains('frame-narrow');
+      if (btn.textContent.includes('Desktop')) {
+        dash.className = 'frame-narrow';
+        panel.className = 'frame-narrow';
+        btn.textContent = 'Width: Narrow (390px)';
+      } else {
+        dash.className = 'frame-wide';
+        panel.className = 'frame-narrow';
+        btn.textContent = 'Width: Desktop';
+      }
+    }
+
+    function toggleTheme() {
+      const html = document.documentElement;
+      const next = html.getAttribute('data-theme') === 'light' ? 'dark' : 'light';
+      html.setAttribute('data-theme', next);
+      document.getElementById('theme-btn').textContent = 'Theme: ' + (next === 'dark' ? 'Dark' : 'Light');
+    }
+
+    function toggleDisclosure(key) {
+      openDisclosures[key] = !openDisclosures[key];
+      renderPanel();
+    }
+
+    function renderScenarioButtons() {
+      document.getElementById('scenario-buttons').innerHTML = SCENARIOS.map(s =>
+        `<button class="btn ${s.id === activeScenario ? 'btn-active' : ''}" onclick="activeScenario='${s.id}'; renderScenarioButtons(); renderPanel();">${s.label}</button>`
+      ).join('');
+    }
+
+    function renderPanel() {
+      const s = SCENARIOS.find(x => x.id === activeScenario);
+      const root = document.getElementById('panel-root');
+      root.innerHTML = `
+        <div class="verdict ${s.tone}">
+          <div class="row-between">
+            <span class="lozenge ${s.lozClass}">${s.lozText}</span>
+            ${s.source ? `<span class="lozenge loz-neutral">${s.source}</span>` : `<span class="lozenge loz-neutral">Done ≠ Verified</span>`}
+          </div>
+          <div>
+            <strong>${s.headline}</strong>
+            <div class="muted" style="margin-top:4px;">${s.reasons[0]}</div>
+          </div>
+          ${s.progress ? `
+            <div class="stack-sm">
+              <div class="row-between micro"><span>Control coverage</span><span>${s.progress.done}/${s.progress.total} controls verified</span></div>
+              <div class="progress-track"><div class="progress-fill" style="width:${(s.progress.done/s.progress.total)*100}%"></div></div>
+            </div>
+          ` : ''}
+          <div class="next-step">
+            <div class="micro" style="font-weight:700; text-transform:uppercase;">${s.nextTitle}</div>
+            <div>${s.nextBody}</div>
+            <div class="row-between" style="margin-top:4px;">
+              <button class="btn btn-primary" onclick="${s.ctaAction}">${s.cta}</button>
+              <a class="btn btn-subtle" href="#${s.issueKey}" onclick="event.preventDefault()">Open ${s.issueKey} ↗</a>
+            </div>
+          </div>
+        </div>
+
+        <div class="stack-sm">
+          <strong>Learning timeline (${s.timeline.length})</strong>
+          <div>
+            ${s.timeline.map(t => `
+              <div class="timeline-item">
+                <span class="micro">${t.date}</span>
+                <div>
+                  <span class="lozenge ${t.loz}">${t.kind}</span>
+                  <div style="margin-top:2px;">${t.text}</div>
+                </div>
+                <span class="micro">${t.status}</span>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+
+        <div class="disclosure">
+          <button class="disclosure-btn" onclick="toggleDisclosure('classControl')">
+            <span>${openDisclosures.classControl ? '▾' : '▸'} Failure class & control</span>
+            <span class="micro">Change / Undo</span>
+          </button>
+          ${openDisclosures.classControl ? `
+            <div class="disclosure-body">
+              <div><strong>Failure class:</strong> ${s.id === 'unconfirmed' ? 'Unconfirmed' : 'Corrupted cache warm-up on deploy'}</div>
+              <div><strong>Control ID:</strong> <code>cache-warmup-schema-check</code></div>
+              <div class="row-wrap">
+                <button class="btn">Change class</button>
+                <button class="btn btn-danger">Undo classification</button>
+              </div>
+            </div>
+          ` : ''}
+        </div>
+
+        <div class="disclosure">
+          <button class="disclosure-btn" onclick="toggleDisclosure('history')">
+            <span>${openDisclosures.history ? '▾' : '▸'} Evidence history (${s.history.length})</span>
+            <span class="micro">Audit trail</span>
+          </button>
+          ${openDisclosures.history ? `
+            <div class="disclosure-body">
+              ${s.history.length === 0 ? '<span class="muted">No evidence recorded yet.</span>' : s.history.map(h => `
+                <div class="next-step">
+                  <div class="row-between">
+                    <span class="lozenge ${h.status === 'Revoked' ? 'loz-neutral' : 'loz-success'}">${h.status}</span>
+                    <span class="lozenge loz-neutral">${h.source}</span>
+                  </div>
+                  <strong>${h.title}</strong>
+                  <div class="micro">Run ID: <code>${h.runId}</code> · Executed: ${h.at}</div>
+                  <div class="micro">Reviewer: ${h.reviewer} · Confirmed by: ${h.actor}</div>
+                  ${h.revokeReason ? `<div class="micro" style="color:var(--danger-text);">Revocation reason: ${h.revokeReason}</div>` : `<div><button class="btn btn-subtle" style="color:var(--danger-text); padding:2px 6px;" onclick="openRevokeModal()">Revoke evidence</button></div>`}
+                </div>
+              `).join('')}
+            </div>
+          ` : ''}
+        </div>
+
+        <div class="disclosure">
+          <button class="disclosure-btn" onclick="toggleDisclosure('rovo')">
+            <span>${openDisclosures.rovo ? '▾' : '▸'} Rovo assistant (optional)</span>
+            <span class="micro">Read-only helper</span>
+          </button>
+          ${openDisclosures.rovo ? `
+            <div class="disclosure-body">
+              <span class="muted">Core verification works without Rovo. Ask Rovo in Jira chat to explain learning gaps or draft a runbook diff.</span>
+            </div>
+          ` : ''}
+        </div>
+      `;
+    }
+
+    function renderDashboard() {
+      const root = document.getElementById('dashboard-root');
+      root.innerHTML = `
+        <div class="row-between">
+          <div>
+            <h2 style="margin:0;">Learning Debt Overview · INC</h2>
+            <div class="micro">Updated 21:30 Asia/Ho_Chi_Minh · Done ≠ Verified</div>
+          </div>
+          <div class="row-wrap">
+            <!-- Reserved structural slot for future Export -->
+            <button class="btn" onclick="renderDashboard()">Refresh</button>
+          </div>
+        </div>
+
+        <div class="kpi-grid">
+          <button class="kpi-tile" onclick="dashFilter='needs_attention'; renderDashboard();">
+            <div class="muted">Needs attention</div>
+            <div class="kpi-num">4 classes</div>
+          </button>
+          <button class="kpi-tile" onclick="dashFilter='challenged'; renderDashboard();">
+            <div class="muted">Challenged</div>
+            <div class="kpi-num">1 class</div>
+          </button>
+          <button class="kpi-tile" onclick="dashFilter='verified'; renderDashboard();">
+            <div class="muted">Verified</div>
+            <div class="kpi-num">1 class</div>
+          </button>
+          <button class="kpi-tile" onclick="dashFilter='all'; renderDashboard();">
+            <div class="muted">Unclassified incidents</div>
+            <div class="kpi-num">1 incident</div>
+          </button>
+        </div>
+
+        <div class="card stack-md">
+          <div class="row-between">
+            <div class="row-wrap">
+              <button class="btn ${dashFilter==='needs_attention'?'btn-primary':''}" onclick="dashFilter='needs_attention'; renderDashboard();">Needs attention (4 classes)</button>
+              <button class="btn ${dashFilter==='challenged'?'btn-primary':''}" onclick="dashFilter='challenged'; renderDashboard();">Challenged (1 class)</button>
+              <button class="btn ${dashFilter==='verified'?'btn-primary':''}" onclick="dashFilter='verified'; renderDashboard();">Verified (1 class)</button>
+              <button class="btn ${dashFilter==='all'?'btn-primary':''}" onclick="dashFilter='all'; renderDashboard();">All (5 classes)</button>
+            </div>
+            <span class="micro">Ranked by: Challenged → Oldest overdue → Missing evidence → Other (tie-break: severity, name)</span>
+          </div>
+
+          <table>
+            <thead>
+              <tr>
+                <th>Failure class</th>
+                <th class="hide-narrow">Status</th>
+                <th>Next step</th>
+                <th class="hide-narrow">Due</th>
+                <th>Open</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${DASH_ROWS.map(r => `
+                <tr>
+                  <td>
+                    <strong>${r.name}</strong>
+                    ${r.actions.length > 1 ? `
+                      <div style="margin-top:4px;">
+                        <button class="btn btn-subtle" style="padding:2px 6px;" onclick="expandedRow = expandedRow==='${r.classId}'?null:'${r.classId}'; renderDashboard();">
+                          ${expandedRow === r.classId ? '▾ Hide' : '▸ Show'} ${r.actions.length} actions
+                        </button>
+                      </div>
+                      ${expandedRow === r.classId ? `
+                        <div class="nested-actions">
+                          ${r.actions.map(a => `
+                            <div class="row-between">
+                              <div><strong>${a.key}</strong> · ${a.summary} <span class="micro">(<code>${a.control}</code>)</span></div>
+                              <div class="row-wrap">
+                                <span class="micro">${a.status} · ${a.due}</span>
+                                <a class="btn btn-subtle" href="#${a.key}" onclick="event.preventDefault()">Open ↗</a>
+                              </div>
+                            </div>
+                          `).join('')}
+                        </div>
+                      ` : ''}
+                    ` : ''}
+                  </td>
+                  <td class="hide-narrow"><span class="lozenge ${r.loz}">${r.status}</span></td>
+                  <td>
+                    <strong>${r.nextStep}</strong>
+                    <div class="micro">${r.signal}</div>
+                  </td>
+                  <td class="hide-narrow"><span class="micro" style="${r.due.startsWith('Overdue')?'color:var(--danger-text);font-weight:600;':''}">${r.due}</span></td>
+                  <td><a class="btn" href="#${r.targetKey}" onclick="event.preventDefault()">Open ${r.targetKey} ↗</a></td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      `;
+    }
+
+    function openEvidenceModal() {
+      document.getElementById('evidence-modal').classList.add('open');
+      document.getElementById('ev-url').focus();
+    }
+    function closeEvidenceModal() { document.getElementById('evidence-modal').classList.remove('open'); }
+    function openRevokeModal() {
+      document.getElementById('revoke-modal').classList.add('open');
+      document.getElementById('rev-reason').focus();
+    }
+    function closeRevokeModal() { document.getElementById('revoke-modal').classList.remove('open'); }
+
+    function onModalActionChange() {
+      const sel = document.getElementById('ev-action').value;
+      document.getElementById('ev-controlId').value = sel === 'INC-3' ? 'stripe-circuit-breaker' : 'stripe-retry-alert';
+      ['ev-url', 'ev-runId', 'ev-title', 'ev-reviewer'].forEach(id => { document.getElementById(id).value = ''; });
+      document.querySelectorAll('input[name="ev-result"]').forEach(r => { r.checked = false; });
+      clearModalErrors();
+    }
+
+    function updateIsoPreview() {
+      const d = document.getElementById('ev-date').value;
+      const t = document.getElementById('ev-time').value;
+      const valid = /^\d{4}-\d{2}-\d{2}$/.test(d) && /^([01]\d|2[0-3]):[0-5]\d$/.test(t);
+      document.getElementById('iso-preview').innerHTML = valid
+        ? `Jira timezone: Asia/Ho_Chi_Minh · Will submit: <code>${d}T${t}:00+07:00</code>`
+        : `Enter valid date and 24-hour HH:mm time.`;
+    }
+
+    function clearModalErrors() {
+      document.getElementById('ev-summary-error').style.display = 'none';
+      ['url', 'runId', 'controlId', 'title', 'date', 'time', 'result', 'reviewer'].forEach(k => {
+        document.getElementById('err-' + k).textContent = '';
+        document.getElementById('wrap-' + k).classList.remove('field-invalid');
+      });
+    }
+
+    function validatePrototypeModal() {
+      clearModalErrors();
+      const errs = [];
+      const setErr = (k, msg, inputId) => {
+        errs.push({ msg, inputId });
+        document.getElementById('err-' + k).textContent = msg;
+        document.getElementById('wrap-' + k).classList.add('field-invalid');
+      };
+      if (!/^https?:\/\/\S+$/i.test(document.getElementById('ev-url').value.trim())) setErr('url', 'Enter a valid http:// or https:// URL.', 'ev-url');
+      if (!document.getElementById('ev-runId').value.trim()) setErr('runId', 'Enter a test run ID.', 'ev-runId');
+      if (!document.getElementById('ev-title').value.trim()) setErr('title', 'Enter an evidence title.', 'ev-title');
+      if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(document.getElementById('ev-time').value.trim())) setErr('time', 'Enter 24-hour HH:mm (e.g. 13:45).', 'ev-time');
+      if (!document.querySelector('input[name="ev-result"]:checked')) setErr('result', 'Select PASS or FAIL explicitly.', 'ev-url');
+      if (!document.getElementById('ev-reviewer').value.trim()) setErr('reviewer', 'Enter the reviewer name.', 'ev-reviewer');
+
+      if (errs.length > 0) {
+        const banner = document.getElementById('ev-summary-error');
+        banner.style.display = 'grid';
+        banner.textContent = errs[0].msg;
+        document.getElementById(errs[0].inputId)?.focus();
+      } else {
+        closeEvidenceModal();
+        alert('Prototype check passed! Valid payload ready for backend rule engine.');
+      }
+    }
+
+    function submitPrototypeRevoke() {
+      const reason = document.getElementById('rev-reason').value.trim();
+      const wrap = document.getElementById('wrap-rev-reason');
+      const err = document.getElementById('err-rev-reason');
+      wrap.classList.remove('field-invalid');
+      err.textContent = '';
+      if (!reason) {
+        wrap.classList.add('field-invalid');
+        err.textContent = 'A revocation reason is required.';
+        document.getElementById('rev-reason').focus();
+        return;
+      }
+      closeRevokeModal();
+      alert('Prototype revoke recorded! You can now attach replacement evidence.');
+    }
+
+    renderScenarioButtons();
+    renderPanel();
+    renderDashboard();
+  </script>
+</body>
+</html>
