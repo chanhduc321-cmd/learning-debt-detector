@@ -1,204 +1,108 @@
 # Learning Debt Detector
 
-> **Done ≠ Verified.** Every incident has a cost. Repeating the same lesson has a debt.
+**Codegeist 2026 · Apps for Software Teams**
 
-**Learning Debt Detector** is a Rovo-powered Atlassian Forge app for Jira and Confluence that surfaces corrective actions marked *Done* without verification evidence—helping engineering leads catch unproven controls before the same failure recurs.
+[Try it in Jira](#try-it-in-jira) · [Ask Rovo](#ask-rovo) · [Run from source](#run-from-source) · [Demo data](scripts/seed/README.md)
 
-Built for **Codegeist 2026**.
+A payments team closes a Jira ticket to add a circuit breaker. A week later, checkout times out again. Did anyone actually test the circuit breaker under load?
 
----
+Learning Debt Detector helps engineering leads and on-call teams answer that question inside Jira. It groups incidents by a **failure class** that a person confirms, connects them to Confluence lessons and corrective actions, and checks which safeguards have a passing test on record. A new incident after verification challenges the previous result.
 
-## Core Principles
+| Where | What to look for |
+| --- | --- |
+| **Learning Debt** on a Jira issue | See the reason for the current status, follow the timeline to its sources, and attach or revoke evidence. |
+| **Learning Debt** in the Jira project | Find classes needing attention and incidents still awaiting classification. |
+| **Learning Debt Detector** in Rovo Chat | Investigate a recurrence, review a discussion, draft a runbook change or record a test with confirmation. |
 
-1. **Done ≠ Verified:** A lesson is `Verified` only when passing verification evidence for that specific control is linked and reviewed.
-2. **Rovo proposes, rules decide:** Rovo provides context, gap explanations, and runbook drafts; deterministic rules compute the status so every verdict is explainable.
+## Try it in Jira
 
----
+Use a test site with Jira Cloud, Confluence Cloud and Rovo enabled. For a shared build, have a site admin open the Forge installation link and install the app for Jira and Confluence on the same site. To deploy an independent copy, follow [Run from source](#run-from-source). Use an account that can browse and edit the demo issues and read the linked pages.
 
-## Features
+Choose one of the following setups. Both end with a completed action and a missing test.
 
-- **Jira Issue Panel (`jira:issuePanel`):** Displays the human-confirmed failure class, deterministic learning status, contributing signals, and a linked timeline across Jira and Confluence. Closed corrective actions without evidence immediately show **Applied · Not verified**.
-- **Jira Project Dashboard (`jira:projectPage`):** Provides a project-wide overview of Failure Classes, coverage metrics, key signals, and unconfirmed incidents awaiting triage.
-- **Learning Debt Rovo Agent (`rovo:agent`):**
-  - `get-learning-timeline`: Reads linked incidents, corrective actions, Confluence postmortems, and verification evidence.
-  - `suggest-runbook-update`: Compares postmortem lessons against existing runbooks and drafts proposed updates (never auto-verifies).
-  - `link-evidence`: Validates and attaches verification evidence to a corrective-action issue after user confirmation.
-- **Deterministic States:** `Not identified`, `Identified`, `Applied`, `Verified`, and `Challenged` (when a `Verified` class recurs after its verification date).
-- **Permission-safe:** Missing Jira or Confluence permissions are reported as *Insufficient access*, never as missing evidence.
+### Option A · Full demo
 
----
+Follow the [seed guide](scripts/seed/README.md) for 12 Jira issues and five Confluence pages. Open the **Demo opener** URL printed by the script. In **Learning Debt**, confirm **Stripe timeout after retry exhausted**. The class contains five incidents, a postmortem and one completed action. Use the generated keys throughout.
 
-## Verification rules
+### Option B · Two issues, no script or API token
 
-Each distinct control on a Done corrective action needs its own passing run.
-The panel shows verified controls over required controls. Actions without a
-control remain unresolved. A later incident challenges each affected control
-until a new run covers it. An identical timestamp is insufficient for a retest.
+1. Create a Jira issue for a checkout timeout and add the label `incident`. Open **Learning Debt**, choose **+ Create new failure class**, enter **Checkout timeout** and select **Confirm new**.
+2. In the same project, create a Task labelled `corrective-action`. Put `Control: stripe-circuit-breaker` on its own line in the description.
+3. Open **Learning Debt** on the Task, select **Checkout timeout** and confirm it. If the new class is still being indexed, reopen the panel in a moment. Move the Task to **Done**.
+4. To include a lesson, create a Confluence page titled **Postmortem: Checkout timeout**. Add its full URL as a Jira web link on the Task. Use a URL containing the numeric page ID.
 
-In Jira, label a corrective action `corrective-action`, include a line such as
-`Control: stripe-circuit-breaker` in the description, confirm the same failure
-class on the source and action, and complete the action. Use a unique URL per
-run and provide its actual ISO 8601 execution time with a zone, for example
-`2026-12-11T13:45:00+07:00`. Existing records without execution times retain
-their original verification or recording dates. Times and PASS results are
-reviewer-supplied. The app does not query the CI provider.
+### Test what counts as evidence
 
-Both the panel and Rovo re-read Jira before saving. Rovo requires the source
-issue key and its confirmed class ID. The additional `read:jira-user` scope
-allows Jira's current-user endpoint to supply the confirming account ID.
-The account and confirmation time are stored alongside the reviewer label.
-Existing installations require a scope upgrade.
+1. Open the incident's **Learning Debt** panel. Expect **Applied · Not verified**. Follow the timeline to the completed corrective action.
+2. Choose **Add evidence**. In the seeded demo use the two synthetic runs in `scripts/seed/seed-output.json` under `demoEvidence`. For a manual demo, use the sample values below in your test project.
+3. Try the first run. The control ID differs from the action's control, so the app rejects the evidence even though the test passed.
+4. Enter the second run and choose **Attach evidence**. The panel should show **Verified** with the single required control covered. Inspect **Evidence history** for the reviewer and the Jira account that confirmed the run.
+5. Open **Learning Debt** in the project to see the result in context. With the full dataset, open the issue mapped to `challenged.inc1` in the seed output and confirm **Database connection pool exhaustion**. This separate class moves from **Verified** to **Challenged** because the new incident occurred after its test.
 
-## Project Structure
+| Demo field | Unrelated passing test | Matching passing test |
+| --- | --- | --- |
+| Test run ID | `payment-service/412` | `payment-service/88` |
+| Evidence title | Request validation tests | Circuit breaker latency test |
+| Evidence URL | `https://ci.example.com/runs/412` | `https://ci.example.com/fault-injection/88` |
+| Control ID | `payment-request-validation` | `stripe-circuit-breaker` |
+| Result | PASS | PASS |
+| Reviewer | Engineering Lead | Engineering Lead |
 
-```text
-learning-debt-detector/
-├── manifest.yml                  # Forge modules (issuePanel, projectPage, rovo:agent)
-├── src/
-│   ├── frontend/
-│   │   ├── issue-panel.jsx       # Incident & action issue panel UI
-│   │   └── project-dashboard.jsx # Project-level learning debt dashboard UI
-│   ├── rules/
-│   │   ├── learning-rules.js     # Deterministic status evaluation engine
-│   │   └── failure-class-catalog.js
-│   ├── services/
-│   │   └── atlassian-data.js     # Jira & Confluence data integration
-│   ├── panel-resolver.js
-│   ├── dashboard-resolver.js
-│   └── rovo-agent.js             # Rovo action handlers
-├── scripts/seed/                 # Seed script for demo incidents, actions & postmortems
-└── tests/
-    └── learning-rules.test.mjs   # Unit tests for deterministic learning rules
-```
+These URLs are illustrative. For a manual simulation, pick a time after the incident's creation. The form accepts whole minutes, so wait until that minute has passed before submitting. In the seeded demo, convert each fixture's `executedAt` to the displayed zone and check the ISO preview.
 
----
+**Evidence is a manual attestation.** The app does not contact the CI provider. For real incidents, use the actual run details. If a test turns out to be invalid, choose **Revoke** in **Evidence history** and record the reason.
 
-## Quick Start
+## Ask Rovo
 
-### Prerequisites
-- Node.js 24 LTS
-- Atlassian Forge CLI (`npm install -g @forge/cli`)
-- An Atlassian Cloud developer site with Jira, Confluence, and Rovo enabled
+Select **Learning Debt Detector** in Rovo Chat. Replace `INC-6` with the actual incident key. The seeded payments case includes a runbook and postmortem for comparison.
 
-### 1. Install & Deploy
-```bash
-npm install
-forge register
-forge deploy
-forge install
-```
+| Try asking | What the agent does |
+| --- | --- |
+| “What happened on INC-6, and which control still needs evidence? Link the sources.” | Retrieves the learning timeline, related actions and verification coverage. |
+| “Compare the postmortem and runbook for INC-6. Draft the missing steps.” | Uses readable Confluence excerpts to propose an edit. The page stays unchanged. |
+| “Review the discussion on INC-6 as a solution architect. What is still unresolved?” | Reads the issue and visible comments. A project or product manager perspective is also available. |
+| “Help me attach a passing run for INC-6. Check the target action and control with me first.” | Collects the run details and asks for confirmation before writing. Use a fresh run if you already attached the example in Jira. |
 
-### 2. Seed Demo Data (Optional)
-Follow [scripts/seed/README.md](scripts/seed/README.md) and configure `scripts/seed/.env.seed` from `scripts/seed/.env.seed.example` to populate sample failure classes, Jira incidents, corrective actions, and Confluence postmortems.
+## How the decision works
 
-### 3. Run Tests
-```bash
+The [Forge manifest](manifest.yml) connects two UI Kit views and a Rovo agent with four actions. The panel and agent share the [Jira and Confluence data layer](src/services/atlassian-data.js) and [verification rules](src/rules/learning-rules.js). Rovo explains the record. The rules determine the status.
+
+| Status | Meaning |
+| --- | --- |
+| Unconfirmed | A human still needs to classify the incident. Component matches are suggestions. |
+| Observing | The available record has no stronger signal yet. |
+| Not identified | A confirmed failure recurred without a linked postmortem. |
+| Identified | A lesson exists and no corrective action is done. |
+| Applied | A completed action still lacks evidence for its control. |
+| Verified | Every required control on completed actions has passing, unrevoked evidence. |
+| Challenged | A confirmed recurrence followed verification. A qualifying retest must run strictly after the recurrence. |
+
+**Access and storage.** Product reads use the viewer's permissions. The app distinguishes blocked records and failed reads from evidence gaps. Check access warnings before drawing conclusions. Jira issue properties store classifications and evidence history. Revocation retains the original entry and reason. Forge KVS stores short-lived write locks and a two-minute Confluence space hint scoped to the viewer, site, project and class. The panel reads fresh data before issuing a verdict. Where session storage is available, **Last check** briefly previews previous counts for that user and ticket.
+
+**Current limits.** Project search follows Jira pagination. Runbook discovery also checks up to 25 pages in the first linked Confluence space. For reliable discovery, link the relevant pages directly. If a save reports **Refresh required**, refresh the panel before attempting another write.
+
+## Run from source
+
+Use Node.js 24, npm and the [Forge CLI](https://developer.atlassian.com/platform/forge/getting-started/). Run the commands from the repository root. You can run the local tests without connecting a site.
+
+```sh
+npm ci
 npm test
 ```
 
----
+For a **new independent copy**, sign in and [register](https://developer.atlassian.com/platform/forge/cli-reference/register/) once. Registration replaces the app ID in your local manifest. Maintainers deploying the existing app should skip registration.
 
-## License
+```sh
+forge login
+forge register
+forge lint
+forge deploy --environment development --non-interactive
+forge install --site your-site.atlassian.net --product Jira --environment development --non-interactive
+forge install --site your-site.atlassian.net --product Confluence --environment development --non-interactive
+```
 
-This project is licensed under the [MIT License](LICENSE).
+Replace `your-site.atlassian.net` with the same test site in both commands. Approve the requested permissions as a site admin. For an existing installation with changed scopes, run the corresponding install commands with `--upgrade`. The app needs no external database, CI credentials or model API key.
 
-## Incident queue
+For a local loading comparison, set `LDD_PANEL_BENCH=1` and run `node --test tests/project-search.test.mjs`. This compares five simulated first and repeat opens. Measure live Jira performance separately.
 
-Both the dashboard and the Jira panel follow every JQL result page visible to
-the viewer. The queue includes unclassified issues of type **Incident** or
-with the **incident** label. For custom or localized types use the label.
-Seed metadata retains its incident or corrective-action role. The
-**corrective-action** label keeps remediation work out of the incident queue.
-
-Routine Tasks, Stories and Bugs stay out even when their component matches
-an incident. Confirming a failure class manually opts an issue into tracking.
-A failed page stops the search so partial counts are never presented as totals.
-
-## Verification evidence
-
-Choose a **Done** corrective action in the confirmed failure class. Changing
-actions clears the draft and fills the selected control ID. Supply the actual
-test run ID (for example `payment-service/88`), its URL, execution timestamp
-including time zone, result and reviewer. The panel and Rovo reject duplicate
-run IDs on the same action and repeated run URLs, including legacy URLs.
-
-Saving a passing run and verifying the class are separate outcomes. The
-refreshed status reflects coverage and recurrences. If the new run is not yet
-visible, refresh the issue before drawing a conclusion.
-
-### Installation and local checks
-
-Existing installations need approval for the new `storage:app` scope.
-Forge KVS holds a short-lived lock per action and the temporary Confluence
-space ID described below. Both are scoped to the installation.
-Both app entry points take the lock before reading and appending to Jira.
-The lock does not coordinate direct edits from Jira or other applications.
-Evidence remains in the Jira issue property and is read and written as the user.
-
-Run `npm ci` and `npm test`. The simulated T14 check counts API requests for
-a cold Stripe panel and checks dashboard counts with 1,000 issues. T15 uses
-mock Jira and KVS transports to exercise simultaneous panel and Rovo writes.
-
-### Issue panel performance
-
-The panel starts the ticket and remote-link reads together. Project search can
-run while the target's linked pages load. Each invocation shares one promise
-per Confluence page ID and limits page and property reads to five at a time.
-The panel uses page metadata and `ldd.meta`. Rovo still requests page bodies
-for excerpts. All product reads run as the viewer.
-
-Run `node --test tests/project-search.test.mjs` to reproduce the T14 request
-counts with mocked transports. These are product API calls for the confirmed
-Stripe fixture, excluding Forge storage and bridge traffic.
-
-| Scenario | Jira | Confluence | Total |
-| --- | ---: | ---: | ---: |
-| Panel with complete space listing | 9 | 7 | 16 |
-| Reopened panel when the fresh listing arrives before the linked page read | 9 | 6 | 15 |
-| Panel with IDs only, fetching missing page details | 9 | 11 | 20 |
-| Rovo with page excerpts | 9 | 11 | 20 |
-
-The `[panel:getPanelData]` log reports resolver `totalMs` and individual
-stages. Some stages overlap. `linkedPagesWaitMs` measures only the remaining
-wait after prefetch. Measure click-to-result time separately in Jira to include
-Forge startup, bridge traffic and rendering.
-
-For an optional local comparison, set `LDD_PANEL_BENCH=1` in the environment
-and run the same T14 test file. It times five cold/warm pairs of
-`loadLearningContext` with 30 ms per simulated product request and 10 ms per
-KVS operation. Timing differences are diagnostic only.
-
-On 2026-12-13 with Node 24.22.3 the median was 191 ms cold and 158 ms warm.
-Four warm runs used 15 product calls and one used 16. These measurements
-cover the data loader with complete listing metadata, excluding rendering.
-
-#### Reopening an issue
-
-- For confirmed classes, the resolver remembers a Confluence space ID for
-  120 seconds. The KVS key hashes the viewer, site origin, project and class.
-  This lets another ticket in the same class start a fresh space listing
-  during Jira search. Only current links and viewer-authorized responses
-  contribute to the result. A changed space or a late listing can eliminate
-  the saving. An outdated hint can add a speculative request.
-- The resolver logs `spaceCache` as `hit`, `miss`, `bypass` or `error` when
-  eligible. A hit means the resolver reused a fresh prefetched listing or
-  page. Each eligible open normally adds one KVS read, and learning a space
-  adds one write. The T14 table excludes these operations.
-- Where the host allows session storage, a read-only **Last check** line
-  displays counts from the previous successful load while the current request
-  runs. The key includes site, account, project and ticket. Incident counts
-  expire after 30 seconds, document counts after two minutes and suggested
-  class counts after five minutes. The tab may retain expired entries until
-  the next read or session end. No evidence, names, links or verdicts are
-  in the preview. Without storage or a complete identity the spinner works alone.
-- Retry and manual refresh skip cached reads. Successful classification and
-  evidence writes rebuild the model directly. Pending writes, read failures
-  and restricted results clear the preview. The space ID never determines
-  membership, permissions or the verdict.
-
-To verify on Jira, compare ten opens of the same confirmed ticket per build
-with the same account. Record the first open separately, compare median and
-slowest click-to-result times, and check the resolver logs. Reopen within
-30 seconds, switch to a ticket in the same class and test a manual refresh.
-The request counts above come from mocks. Live timing and browser storage
-availability still need verification on the target site.
+[MIT license](LICENSE)

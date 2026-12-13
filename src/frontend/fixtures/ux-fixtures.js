@@ -1,9 +1,8 @@
 /**
  * ux-fixtures.js
  * -----------------------------------------------------------------------------
- * Deterministic UX fixtures matching Codex `feature/ux-data`, baseline
- * `d8a9f46`, and `TASKS.md` edge cases (`INC-6`, `INC-7`, `INC-9`, `INC-11`,
- * `INC-12`, multi-action 1/2, revoked history, read-only user, partial data).
+ * Sample panel and dashboard states for incident triage, partial coverage,
+ * revoked evidence, read-only access and incomplete data.
  * -----------------------------------------------------------------------------
  */
 
@@ -11,7 +10,7 @@ export const FIXTURE_PANEL_INC11_PREVENT = {
   status: 'ok',
   issue: {
     key: 'INC-11',
-    url: 'https://one-atlas-ttqh.atlassian.net/browse/INC-11',
+    url: 'https://jira.example.invalid/browse/INC-11',
     summary: 'Add schema validation before cache warm-up',
     kind: 'corrective-action',
     statusCategory: 'done',
@@ -64,7 +63,7 @@ export const FIXTURE_PANEL_INC11_PREVENT = {
       kind: 'corrective-action',
       keyOrId: 'INC-11',
       title: 'Add schema validation before cache warm-up',
-      url: 'https://one-atlas-ttqh.atlassian.net/browse/INC-11',
+      url: 'https://jira.example.invalid/browse/INC-11',
       statusLabel: 'Done',
       note: 'Control: cache-warmup-schema-check',
     },
@@ -73,7 +72,7 @@ export const FIXTURE_PANEL_INC11_PREVENT = {
       kind: 'postmortem',
       keyOrId: 'Postmortem',
       title: 'Postmortem: Corrupted cache on deploy',
-      url: 'https://one-atlas-ttqh.atlassian.net/wiki/spaces/OPS/pages/3',
+      url: 'https://jira.example.invalid/wiki/spaces/OPS/pages/3',
       statusLabel: 'Updated 2026-12-01',
       note: '',
     },
@@ -84,7 +83,7 @@ export const FIXTURE_PANEL_UNCONFIRMED_INC6 = {
   status: 'ok',
   issue: {
     key: 'INC-6',
-    url: 'https://one-atlas-ttqh.atlassian.net/browse/INC-6',
+    url: 'https://jira.example.invalid/browse/INC-6',
     summary: 'Payment service timeout on checkout',
     kind: 'incident',
     statusCategory: 'indeterminate',
@@ -135,7 +134,7 @@ export const FIXTURE_PANEL_UNCONFIRMED_INC6 = {
       kind: 'incident',
       keyOrId: 'INC-6',
       title: 'Payment service timeout on checkout',
-      url: 'https://one-atlas-ttqh.atlassian.net/browse/INC-6',
+      url: 'https://jira.example.invalid/browse/INC-6',
       statusLabel: 'In Progress',
       note: 'Priority: Highest',
     },
@@ -146,7 +145,7 @@ export const FIXTURE_PANEL_NOT_IDENTIFIED_INC9 = {
   status: 'ok',
   issue: {
     key: 'INC-10',
-    url: 'https://one-atlas-ttqh.atlassian.net/browse/INC-10',
+    url: 'https://jira.example.invalid/browse/INC-10',
     summary: 'Partner webhook 401 errors after key rotation',
     kind: 'incident',
     statusCategory: 'new',
@@ -191,7 +190,7 @@ export const FIXTURE_PANEL_CHALLENGED_MULTI_ACTION = {
   status: 'ok',
   issue: {
     key: 'INC-12',
-    url: 'https://one-atlas-ttqh.atlassian.net/browse/INC-12',
+    url: 'https://jira.example.invalid/browse/INC-12',
     summary: 'Orders API 503 during flash sale spike',
     kind: 'incident',
     statusCategory: 'new',
@@ -328,14 +327,14 @@ export const FIXTURE_DASHBOARD_UX04I = {
       topReason: 'Verified via Load Test #12.',
       expectedControlId: 'auth-token-check',
       targetActionKey: 'INC-20',
-      targetActionUrl: 'https://one-atlas-ttqh.atlassian.net/browse/INC-20',
+      targetActionUrl: 'https://jira.example.invalid/browse/INC-20',
       latestIncidentKey: 'INC-19',
-      latestIncidentUrl: 'https://one-atlas-ttqh.atlassian.net/browse/INC-19',
+      latestIncidentUrl: 'https://jira.example.invalid/browse/INC-19',
       severity: 'Low',
       actions: [
         {
           key: 'INC-20',
-          url: 'https://one-atlas-ttqh.atlassian.net/browse/INC-20',
+          url: 'https://jira.example.invalid/browse/INC-20',
           summary: 'Validate token rotation',
           nextStep: 'viewEvidence',
           overdueSince: null,
@@ -353,12 +352,12 @@ export const FIXTURE_DASHBOARD_UX04I = {
       topReason: 'INC-21 (beta-control): Done without verification evidence',
       expectedControlId: 'beta-control',
       targetActionKey: 'INC-21',
-      targetActionUrl: 'https://one-atlas-ttqh.atlassian.net/browse/INC-21',
+      targetActionUrl: 'https://jira.example.invalid/browse/INC-21',
       severity: 'High',
       actions: [
         {
           key: 'INC-21',
-          url: 'https://one-atlas-ttqh.atlassian.net/browse/INC-21',
+          url: 'https://jira.example.invalid/browse/INC-21',
           summary: 'Add billing retry guard',
           nextStep: 'addEvidence',
           overdueSince: '2026-12-05',
@@ -376,12 +375,12 @@ export const FIXTURE_DASHBOARD_UX04I = {
       topReason: 'INC-22 (alpha-control): Done without verification evidence',
       expectedControlId: 'alpha-control',
       targetActionKey: 'INC-22',
-      targetActionUrl: 'https://one-atlas-ttqh.atlassian.net/browse/INC-22',
+      targetActionUrl: 'https://jira.example.invalid/browse/INC-22',
       severity: 'High',
       actions: [
         {
           key: 'INC-22',
-          url: 'https://one-atlas-ttqh.atlassian.net/browse/INC-22',
+          url: 'https://jira.example.invalid/browse/INC-22',
           summary: 'Add idempotency key',
           nextStep: 'addEvidence',
           overdueSince: '2026-12-05',
@@ -399,19 +398,19 @@ export const FIXTURE_DASHBOARD_UX04I = {
       topReason: 'INC-24 (cache-alert): Done without verification evidence',
       expectedControlId: 'cache-alert',
       targetActionKey: 'INC-24',
-      targetActionUrl: 'https://one-atlas-ttqh.atlassian.net/browse/INC-24',
+      targetActionUrl: 'https://jira.example.invalid/browse/INC-24',
       severity: 'Highest',
       actions: [
         {
           key: 'INC-23',
-          url: 'https://one-atlas-ttqh.atlassian.net/browse/INC-23',
+          url: 'https://jira.example.invalid/browse/INC-23',
           summary: 'Schema guard',
           nextStep: 'viewEvidence',
           overdueSince: null,
         },
         {
           key: 'INC-24',
-          url: 'https://one-atlas-ttqh.atlassian.net/browse/INC-24',
+          url: 'https://jira.example.invalid/browse/INC-24',
           summary: 'Cache alert',
           nextStep: 'addEvidence',
           overdueSince: null,
@@ -429,14 +428,14 @@ export const FIXTURE_DASHBOARD_UX04I = {
       topReason: 'Control was verified on 2026-12-10, but INC-12 recurred afterward.',
       expectedControlId: 'db-pool-ceiling',
       targetActionKey: 'INC-8',
-      targetActionUrl: 'https://one-atlas-ttqh.atlassian.net/browse/INC-8',
+      targetActionUrl: 'https://jira.example.invalid/browse/INC-8',
       latestIncidentKey: 'INC-12',
-      latestIncidentUrl: 'https://one-atlas-ttqh.atlassian.net/browse/INC-12',
+      latestIncidentUrl: 'https://jira.example.invalid/browse/INC-12',
       severity: 'Medium',
       actions: [
         {
           key: 'INC-8',
-          url: 'https://one-atlas-ttqh.atlassian.net/browse/INC-8',
+          url: 'https://jira.example.invalid/browse/INC-8',
           summary: 'Cap pool size',
           nextStep: 'reviewRecurrence',
           overdueSince: null,
@@ -447,7 +446,7 @@ export const FIXTURE_DASHBOARD_UX04I = {
   unconfirmedIncidents: [
     {
       key: 'INC-6',
-      url: 'https://one-atlas-ttqh.atlassian.net/browse/INC-6',
+      url: 'https://jira.example.invalid/browse/INC-6',
       summary: 'Payment service timeout on checkout',
       priority: 'Highest',
       occurredAt: '2026-12-13',
