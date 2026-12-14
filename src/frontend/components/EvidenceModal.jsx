@@ -22,6 +22,7 @@ import {
   Box,
   Button,
   Checkbox,
+  Code,
   DatePicker,
   ErrorMessage,
   FormSection,
@@ -43,8 +44,10 @@ import {
   Stack,
   Text,
   Textfield,
+  UserPicker,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
+import { slugifyControlName } from '../../rules/failure-class-catalog.js';
 import { EN } from '../i18n/en.js';
 import { buildExecutionIso, resolveSubmissionTimeZone } from '../lib/datetime.js';
 import {
@@ -67,14 +70,18 @@ const RESULT_RADIO_OPTIONS = [
   { name: 'ev-result', value: 'FAIL', label: EN.evidenceModal.resultFailLabel },
 ];
 
+const OTHER_CONTROL_VALUE = '__other__';
+
 export default function EvidenceModal({
   isOpen,
   isReplacement = false,
   classId,
   actions = [],
+  availableControls = [],
   preferredActionKey = null,
   jiraTimeZone = null,
   contextLoaded = false,
+  timeZone = null,
   onClose,
   onSaved,
 }) {
@@ -85,6 +92,9 @@ export default function EvidenceModal({
   });
 
   const [draft, setDraft] = useState(() => createEmptyEvidenceDraft(initialSelection.action));
+  const [selectedControlChoice, setSelectedControlChoice] = useState('');
+  const [otherControlName, setOtherControlName] = useState('');
+  const [reviewerPickerKey, setReviewerPickerKey] = useState(0);
   const [unavailableReplacementKey, setUnavailableReplacementKey] = useState(
     initialSelection.unavailableKey,
   );
@@ -129,6 +139,9 @@ export default function EvidenceModal({
       isReplacement,
     });
     setDraft(createEmptyEvidenceDraft(sel.action));
+    setSelectedControlChoice('');
+    setOtherControlName('');
+    setReviewerPickerKey((k) => k + 1);
     setUnavailableReplacementKey(sel.unavailableKey);
     setConfirmDeviceTz(false);
     setErrors({});
@@ -168,6 +181,9 @@ export default function EvidenceModal({
     const nextAction = actions.find((a) => a.value === opt?.value);
     if (!nextAction || nextAction.value === draft.actionKey) return;
     setDraft(createEmptyEvidenceDraft(nextAction));
+    setSelectedControlChoice('');
+    setOtherControlName('');
+    setReviewerPickerKey((k) => k + 1);
     setUnavailableReplacementKey(null);
     setErrors({});
     setFirstErrorMsg('');
@@ -196,10 +212,10 @@ export default function EvidenceModal({
   };
 
   const isoPreviewResult =
-    draft.executedDate && draft.executedTime && tzState.ready && tzState.timeZone
+    draft.executedDate && tzState.ready && tzState.timeZone
       ? buildExecutionIso({
           date: draft.executedDate,
-          time: draft.executedTime,
+          time: draft.executedTime || '00:00',
           timeZone: tzState.timeZone,
         })
       : null;
@@ -244,6 +260,7 @@ export default function EvidenceModal({
       const res = await invoke('submitEvidence', {
         ...check.payload,
         classId,
+        ...(timeZone ? { timeZone } : {}),
       });
 
       if (!res?.accepted) {
@@ -263,6 +280,45 @@ export default function EvidenceModal({
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const controlOptionMap = new Map();
+  for (const ctrl of availableControls || []) {
+    if (!ctrl?.controlId) continue;
+    const id = ctrl.controlId.trim();
+    const label =
+      ctrl.name && ctrl.name !== id ? `${ctrl.name} (${id})` : id;
+    controlOptionMap.set(id, { value: id, label });
+  }
+  for (const act of actions || []) {
+    if (!act?.controlId || controlOptionMap.has(act.controlId)) continue;
+    controlOptionMap.set(act.controlId, {
+      value: act.controlId,
+      label: act.controlId,
+    });
+  }
+  const controlSelectOptions = [
+    ...controlOptionMap.values(),
+    { value: OTHER_CONTROL_VALUE, label: EN.evidenceModal.otherTestedControlOption },
+  ];
+  const selectedControlOpt =
+    controlSelectOptions.find((o) => o.value === selectedControlChoice) || null;
+
+  const handleTestedControlSelect = (opt) => {
+    const val = opt?.value || '';
+    setSelectedControlChoice(val);
+    if (val === OTHER_CONTROL_VALUE) {
+      setOtherControlName('');
+      updateField('controlId', '');
+    } else {
+      setOtherControlName('');
+      updateField('controlId', val);
+    }
+  };
+
+  const handleOtherControlNameChange = (value) => {
+    setOtherControlName(value);
+    updateField('controlId', slugifyControlName(value));
   };
 
   const errorCount = Object.keys(errors).length;
@@ -452,6 +508,7 @@ export default function EvidenceModal({
                         autoFocus={firstErrorField === 'executedTime'}
                         onChange={(e) => updateField('executedTime', e.target.value)}
                       />
+                      <HelperMessage>{EN.evidenceModal.timeDefaultHelper}</HelperMessage>
                       {errors.executedTime && <ErrorMessage>{errors.executedTime}</ErrorMessage>}
                     </Stack>
                   </Inline>
@@ -515,21 +572,58 @@ export default function EvidenceModal({
               {/* Control & Reviewer attestation */}
               <FormSection title={EN.evidenceModal.attestationSectionTitle}>
                 <Stack space="space.100">
+                  {selectedOption?.controlId && (
+                    <Box xcss={sunkenBoxStyle}>
+                      <Stack space="space.050">
+                        <Text size="small" weight="semibold">
+                          {EN.evidenceModal.requiredControlLabel}
+                        </Text>
+                        <Inline space="space.075" alignBlock="center" shouldWrap>
+                          <Code>{selectedOption.controlId}</Code>
+                        </Inline>
+                        <Text size="small" color="color.text.subtle">
+                          {EN.evidenceModal.requiredControlHelper}
+                        </Text>
+                      </Stack>
+                    </Box>
+                  )}
+
                   <Stack space="space.050">
                     <Label labelFor="ev-control">
                       {EN.evidenceModal.controlIdLabel} <RequiredAsterisk />
                     </Label>
-                    <Textfield
+                    <Select
                       id="ev-control"
-                      placeholder={
-                        selectedOption?.controlId || EN.evidenceModal.controlIdPlaceholder
-                      }
-                      value={draft.controlId}
+                      placeholder={EN.evidenceModal.controlSelectPlaceholder}
+                      options={controlSelectOptions}
+                      value={selectedControlOpt}
                       isDisabled={submitting}
                       isInvalid={Boolean(errors.controlId)}
-                      autoFocus={firstErrorField === 'controlId'}
-                      onChange={(e) => updateField('controlId', e.target.value)}
+                      onChange={handleTestedControlSelect}
                     />
+                    {selectedControlChoice === OTHER_CONTROL_VALUE && (
+                      <Stack space="space.050">
+                        <Label labelFor="ev-control-other-name">
+                          {EN.evidenceModal.otherControlNameLabel} <RequiredAsterisk />
+                        </Label>
+                        <Textfield
+                          id="ev-control-other-name"
+                          placeholder={EN.evidenceModal.otherControlNamePlaceholder}
+                          value={otherControlName}
+                          isDisabled={submitting}
+                          isInvalid={Boolean(errors.controlId)}
+                          autoFocus={firstErrorField === 'controlId'}
+                          onChange={(e) => handleOtherControlNameChange(e.target.value)}
+                        />
+                        {draft.controlId && (
+                          <Inline space="space.050" alignBlock="center" shouldWrap>
+                            <Text size="small" color="color.text.subtle">
+                              {EN.evidenceModal.generatedControlIdLabel(draft.controlId)}
+                            </Text>
+                          </Inline>
+                        )}
+                      </Stack>
+                    )}
                     {selectedOption?.controlId && (
                       <HelperMessage>
                         {EN.evidenceModal.controlIdHelper(selectedOption.controlId)}
@@ -555,19 +649,17 @@ export default function EvidenceModal({
                   </Stack>
 
                   <Stack space="space.050">
-                    <Label labelFor="ev-reviewer">
-                      {EN.evidenceModal.reviewerLabel} <RequiredAsterisk />
-                    </Label>
-                    <Textfield
-                      id="ev-reviewer"
+                    <UserPicker
+                      key={reviewerPickerKey}
+                      name="ev-reviewer"
+                      label={EN.evidenceModal.reviewerLabel}
                       placeholder={EN.evidenceModal.reviewerPlaceholder}
-                      value={draft.reviewer}
-                      isDisabled={submitting}
-                      isInvalid={Boolean(errors.reviewer)}
-                      autoFocus={firstErrorField === 'reviewer'}
-                      onChange={(e) => updateField('reviewer', e.target.value)}
+                      description={EN.evidenceModal.reviewerHelper}
+                      isRequired
+                      onChange={(user) =>
+                        updateField('reviewer', user?.name || user?.id || '')
+                      }
                     />
-                    <HelperMessage>{EN.evidenceModal.reviewerHelper}</HelperMessage>
                     {errors.reviewer && <ErrorMessage>{errors.reviewer}</ErrorMessage>}
                   </Stack>
                 </Stack>

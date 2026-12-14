@@ -24,8 +24,10 @@ import {
   validateEvidenceSubmission,
 } from '../rules/learning-rules.js';
 import {
+  buildControlCatalog,
   buildFailureClassCatalog,
   isGenericComponent,
+  resolveNewControlId,
   slugifyClassName,
   unwrapJiraProperty,
 } from '../rules/failure-class-catalog.js';
@@ -303,12 +305,14 @@ function normalizeJiraIssue({
   seedMeta,
   evidence,
   siteOrigin: explicitOrigin = null,
+  dueFieldRequested = false,
 }) {
   const siteOrigin = explicitOrigin || extractOrigin(issue.self);
   const f = issue.fields || {};
   const labels = f.labels || [];
   const kind = learningKind(f, seedMeta, failureClass);
   const descriptionText = extractAdfText(f.description);
+  const hasValidDue = typeof f.duedate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(f.duedate);
 
   return {
     status: 'ok',
@@ -320,12 +324,14 @@ function normalizeJiraIssue({
     issueStatus: f.status?.name || null,
     statusCategory: f.status?.statusCategory?.key || null,
     priority: f.priority?.name || null,
-    due: f.duedate,
+    due: hasValidDue ? f.duedate : null,
+    dueAvailable: dueFieldRequested ? Object.prototype.hasOwnProperty.call(f, 'duedate') : undefined,
     components: (f.components || []).map((c) => c.name),
     labels,
     kind,
     occurredAt: seedMeta?.occurredAt || f.created || null,
-    controlId: seedMeta?.controlId || extractControlIdFromText(descriptionText),
+    controlId: failureClass?.controlId || seedMeta?.controlId || extractControlIdFromText(descriptionText),
+    controlName: failureClass?.controlName || null,
     failureClass: failureClass?.classId ? failureClass : null,
     evidence: Array.isArray(evidence) ? evidence : [],
     description: descriptionText.slice(0, 1000),
@@ -449,7 +455,8 @@ function buildProjectFailureIndex(issues, excludeKey) {
         summary: i.fields?.summary || '',
         components: (i.fields?.components || []).map((c) => c.name).filter(Boolean),
         failureClass: rawFc?.classId ? rawFc : null,
-        controlId: seed?.controlId || null,
+        controlId: rawFc?.controlId || seed?.controlId || null,
+        controlName: rawFc?.controlName || null,
       };
     });
 }
@@ -730,6 +737,7 @@ export async function loadLearningContext(issueKey, siteUrl = null, { includeBod
   ).finally(() => panelPage?.finish?.()));
 
   const pages = [...linkedPages, ...extraPages];
+  const availableControls = buildControlCatalog(projectIndex, [target, ...confirmedRelated]);
 
   return {
     status: 'ok',
@@ -738,13 +746,14 @@ export async function loadLearningContext(issueKey, siteUrl = null, { includeBod
     candidateIssues,
     pages,
     suggestedClasses,
+    availableControls,
   };
 }
 
 /**
  * Persists a human-confirmed failure class on a Jira issue (`ldd.failureClass`).
  */
-export async function confirmFailureClass(issueKey, { classId, name, confirmedBy }) {
+export async function confirmFailureClass(issueKey, { classId, name, confirmedBy, controlId, controlName }) {
   const cleanName = String(name || '').normalize('NFC').trim();
   const cleanId = String(classId || '').normalize('NFC').trim() || slugifyClassName(cleanName);
 
@@ -758,6 +767,8 @@ export async function confirmFailureClass(issueKey, { classId, name, confirmedBy
     name: cleanName,
     confirmedBy: String(confirmedBy || 'user'),
     confirmedAt: new Date().toISOString().slice(0, 10),
+    ...(typeof controlId === 'string' && controlId.trim() ? { controlId: controlId.trim() } : {}),
+    ...(typeof controlName === 'string' && controlName.trim() ? { controlName: controlName.trim() } : {}),
   };
 
   const res = await api
@@ -798,6 +809,99 @@ export async function clearFailureClass(issueKey) {
     throw new Error(`Could not clear failure class (${res.status}): ${body.slice(0, 200)}`);
   }
   return { cleared: true };
+}
+
+/**
+ * Assigns an existing or newly generated Control ID onto a confirmed corrective-action
+ * issue (`ldd.failureClass`) so teams do not have to type `Control: <id>` in Jira Descriptions.
+ */
+export async function saveActionControl(issueKey, { controlId = '', controlName = '', updatedBy = 'user' } = {}) {
+  const cleanIssueKey = String(issueKey || '').trim().toUpperCase();
+  if (!/^[A-Z][A-Z0-9_]*-[0-9]+$/.test(cleanIssueKey)) {
+    throw new Error('Invalid issue key.');
+  }
+
+  const issueRes = await readJsonAsUser(
+    'jira',
+    route`/rest/api/3/issue/${cleanIssueKey}?fields=labels,issuetype,project,description&properties=ldd.failureClass,ldd.seed`,
+  );
+  if (issueRes.status === 'insufficient_access') {
+    throw new Error('You do not have permission to view this issue.');
+  }
+  const issue = issueRes.data;
+  const props = issue?.properties || {};
+  const existingFc = unwrapJiraProperty(props['ldd.failureClass']);
+  const seedMeta = unwrapJiraProperty(props['ldd.seed']);
+  const kind = learningKind(issue?.fields || {}, seedMeta, existingFc);
+
+  if (kind !== 'corrective-action') {
+    throw new Error('Only corrective actions can define a preventive control.');
+  }
+  if (!existingFc?.classId) {
+    throw new Error('Confirm the failure class before configuring a control.');
+  }
+
+  const requestedId = String(controlId || '').trim();
+  const requestedName = String(controlName || '').normalize('NFC').trim();
+  let finalControlId = requestedId;
+  let finalControlName = requestedName || requestedId;
+
+  if (!finalControlId) {
+    if (!requestedName) {
+      throw new Error('Control name is required.');
+    }
+    const projectKey = issue?.fields?.project?.key;
+    let existingControls = [];
+    if (projectKey) {
+      const search = await searchLearningIssues(projectKey, ['description']);
+      if (search.status === 'ok') {
+        const index = (search.issues || []).map((i) => {
+          const fc = unwrapJiraProperty(i.properties?.['ldd.failureClass']);
+          const seed = unwrapJiraProperty(i.properties?.['ldd.seed']);
+          const desc = extractAdfText(i.fields?.description);
+          return {
+            key: i.key,
+            failureClass: fc?.classId ? fc : null,
+            controlId: fc?.controlId || seed?.controlId || extractControlIdFromText(desc),
+            controlName: fc?.controlName || null,
+          };
+        });
+        existingControls = buildControlCatalog(index);
+      }
+    }
+    const resolved = resolveNewControlId(requestedName, existingControls);
+    if (!resolved.controlId) {
+      throw new Error('Enter a valid control name.');
+    }
+    finalControlId = resolved.controlId;
+    finalControlName = resolved.name;
+  }
+
+  const payload = {
+    ...existingFc,
+    schemaVersion: 1,
+    controlId: finalControlId,
+    controlName: finalControlName,
+    controlUpdatedBy: String(updatedBy || 'user'),
+    controlUpdatedAt: new Date().toISOString(),
+  };
+
+  const res = await api
+    .asUser()
+    .requestJira(route`/rest/api/3/issue/${cleanIssueKey}/properties/ldd.failureClass`, {
+      method: 'PUT',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+
+  if (res.status === 403) {
+    throw new Error('You do not have permission to edit this issue (Edit Issues permission required).');
+  }
+  if (!res.ok) {
+    const body = await res.text();
+    throw new Error(`Could not save control (${res.status}): ${body.slice(0, 200)}`);
+  }
+  return payload;
 }
 
 /**
@@ -947,7 +1051,12 @@ export async function editPermission(key) {
  * Aggregates all Failure Classes and unconfirmed incidents across a Jira
  * project for the `jira:projectPage` dashboard using `api.asUser()`.
  */
-export async function loadProjectDashboard(projectKey, siteUrl = null, today = new Date().toISOString().slice(0, 10)) {
+export async function loadProjectDashboard(
+  projectKey,
+  siteUrl = null,
+  today = new Date().toISOString().slice(0, 10),
+  timeZone = 'UTC',
+) {
   const cleanProjectKey = String(projectKey || '').trim().toUpperCase();
   if (!cleanProjectKey) {
     return { status: 'error', message: 'Missing project key.' };
@@ -968,6 +1077,7 @@ export async function loadProjectDashboard(projectKey, siteUrl = null, today = n
       seedMeta: unwrapJiraProperty(issue.properties?.['ldd.seed']),
       evidence: unwrapJiraProperty(issue.properties?.['ldd.evidence']),
       siteOrigin,
+      dueFieldRequested: true,
     }),
   );
 
@@ -1062,7 +1172,7 @@ export async function loadProjectDashboard(projectKey, siteUrl = null, today = n
       ),
     ];
 
-    const ruleEval = evaluateLearningStatus({ target, relatedIssues, pages: classPages });
+    const ruleEval = evaluateLearningStatus({ target, relatedIssues, pages: classPages, timeZone });
     const targetActionIssue = group.issues.find((i) => i.key === ruleEval.targetActionKey);
     const uniqueComponents = [
       ...new Set(group.issues.flatMap((i) => i.components).filter(Boolean)),
@@ -1075,7 +1185,7 @@ export async function loadProjectDashboard(projectKey, siteUrl = null, today = n
         .sort()
         .pop() ||
       null;
-    const latestVerifiedAt = latestVerifiedRaw ? formatDisplayDate(latestVerifiedRaw) : null;
+    const latestVerifiedAt = latestVerifiedRaw ? formatDisplayDate(latestVerifiedRaw, timeZone) : null;
 
     classes.push({
       ...queueRow(group.issues, ruleEval, today),
@@ -1090,8 +1200,8 @@ export async function loadProjectDashboard(projectKey, siteUrl = null, today = n
       expectedControlId: ruleEval.expectedControlId,
       targetActionKey: ruleEval.targetActionKey,
       targetActionUrl: targetActionIssue?.url || null,
-      latestIncidentKey: target.key,
-      latestIncidentUrl: target.url,
+      latestIncidentKey: incidents[0]?.key || null,
+      latestIncidentUrl: incidents[0]?.url || null,
       latestVerifiedAt,
       challengedInfo: ruleEval.challengedInfo,
     });

@@ -420,3 +420,70 @@ test('T15: storage failure never falls back to an unlocked Jira write', async t 
   await assert.rejects(panel(input), /storage denied/);
   assert.equal(writes.length, 0);
 });
+
+test('BUG-20: non-seed corrective action without Control: description saves generated Control ID, persists across reload, rejects #412 and accepts #88', async t => {
+  const { source, dest } = jira(t);
+  // Remove `Control: retry` from description so action relies solely on ldd.failureClass control config
+  dest.fields.description = 'Implement circuit breaker for Stripe timeouts.';
+  const baseTransport = globalThis.verificationJira;
+  globalThis.verificationJira = async (path, options = {}) => {
+    if (options.method === 'PUT' && path.endsWith('/properties/ldd.failureClass')) {
+      const key = path.split('/')[5];
+      assert.equal(key, 'PAY-2');
+      dest.properties['ldd.failureClass'] = JSON.parse(options.body);
+      return new Response(null, { status: 204 });
+    }
+    return baseTransport(path, options);
+  };
+
+  // Before saving a control, issue has no controlId
+  const before = await readPanel();
+  assert.equal(before.ruleEvaluation.expectedControlId, null);
+
+  // Save control by human name -> generates `stripe-circuit-breaker` and persists on reload
+  const savedCtrlPanel = await handler.saveControl({
+    context: { extension: { issue: { key: 'PAY-2' } }, siteUrl: 'https://demo.invalid', accountId: 'lead-1' },
+    payload: { controlName: 'Stripe Circuit Breaker', timeZone: 'Asia/Saigon' },
+  });
+  assert.equal(savedCtrlPanel.issue.controlId, 'stripe-circuit-breaker');
+  assert.equal(savedCtrlPanel.ruleEvaluation.expectedControlId, 'stripe-circuit-breaker');
+
+  const reloaded = await readPanel();
+  assert.equal(reloaded.ruleEvaluation.expectedControlId, 'stripe-circuit-breaker');
+  assert.ok(reloaded.availableControls.some((c) => c.controlId === 'stripe-circuit-breaker'));
+
+  // Run #412 with PASS result targeting wrong control `payment-request-validation` is still rejected
+  const rejected412 = await panel({
+    ...input,
+    runId: 'payment-service/412',
+    url: 'https://ci.example.com/412',
+    title: 'CI Run #412 (PASS)',
+    controlId: 'payment-request-validation',
+    result: 'PASS',
+  });
+  assert.equal(rejected412.accepted, false);
+  assert.equal(rejected412.field, 'controlId');
+  assert.match(rejected412.reason, /payment-request-validation.*stripe-circuit-breaker/);
+
+  // Run #88 targeting configured control `stripe-circuit-breaker` verifies the class
+  source.fields.created = '2026-12-01T00:00:00Z';
+  const accepted88 = await panel({
+    ...input,
+    runId: 'payment-service/88',
+    url: 'https://ci.example.com/88',
+    title: 'Fault Injection #88 (PASS)',
+    controlId: 'stripe-circuit-breaker',
+    executedAt: '2026-12-10T10:00:00+07:00',
+    result: 'PASS',
+  });
+  assert.equal(accepted88.accepted, true);
+  assert.equal(accepted88.verdict.status, 'Verified');
+
+  // BUG-25: incident due date never overrides action due date; dashboard pairs dueActionKey=PAY-2 and latestIncidentKey=PAY-1
+  source.fields.duedate = '2026-12-05';
+  dest.fields.duedate = null;
+  const board = await loadProjectDashboard('PAY', 'https://demo.invalid', '2026-12-14');
+  assert.equal(board.classes[0].dueActionKey, 'PAY-2');
+  assert.equal(board.classes[0].dueStatus, 'none');
+  assert.equal(board.classes[0].latestIncidentKey, 'PAY-1');
+});

@@ -34,7 +34,6 @@ import ForgeReconciler, {
   LoadingButton,
   Lozenge,
   ProgressBar,
-  ProgressTracker,
   SectionMessage,
   Spinner,
   Stack,
@@ -46,12 +45,15 @@ import ForgeReconciler, {
 } from '@forge/react';
 import { invoke, view } from '@forge/bridge';
 import ClassificationSection from './components/ClassificationSection.jsx';
+import ControlConfigSection from './components/ControlConfigSection.jsx';
 import EvidenceModal from './components/EvidenceModal.jsx';
 import RevokeEvidenceModal from './components/RevokeEvidenceModal.jsx';
 import {
   auditEntryActiveStyle,
   auditEntryRevokedStyle,
+  currentTimelineRowStyle,
   disclosureRowStyle,
+  incidentGroupRowStyle,
   nextActionBoxStyle,
   panelCardStyle,
   panelRootStyle,
@@ -63,7 +65,7 @@ import {
 import { EN } from './i18n/en.js';
 import { resolveDisplayTimeZone } from './lib/datetime.js';
 import { clearPreview, panelPreviewKey, readPreview, savePreview } from './lib/panel-preview.js';
-import { derivePanelViewModel, isPendingWriteSynchronized } from './lib/panel-model.js';
+import { derivePanelViewModel, groupTimelineEvents, isPendingWriteSynchronized } from './lib/panel-model.js';
 
 function isRenderableAccountId(accountId) {
   return typeof accountId === 'string' && accountId.trim().length >= 6 && accountId !== 'user';
@@ -121,7 +123,9 @@ const App = () => {
 
   // Progressive disclosure & interactive CTA state
   const [editingClass, setEditingClass] = useState(false);
+  const [editingControl, setEditingControl] = useState(false);
   const [showAllTimeline, setShowAllTimeline] = useState(false);
+  const [expandedIncidentGroups, setExpandedIncidentGroups] = useState(() => new Set());
   const [timelineFilter, setTimelineFilter] = useState('all'); // 'all' | 'incident' | 'corrective-action'
   const [showRecurrenceReview, setShowRecurrenceReview] = useState(false);
   const [openWhySection, setOpenWhySection] = useState(false);
@@ -328,14 +332,26 @@ const App = () => {
     timelineFilter === 'all'
       ? vm.timeline
       : vm.timeline.filter((item) => item.kind === timelineFilter);
-  const hiddenEarlierCount =
-    !showAllTimeline && filteredTimeline.length > TIMELINE_COLLAPSE_LIMIT
-      ? filteredTimeline.length - TIMELINE_COLLAPSE_LIMIT
-      : 0;
-  const visibleTimeline =
-    hiddenEarlierCount > 0
-      ? filteredTimeline.slice(-TIMELINE_COLLAPSE_LIMIT)
-      : filteredTimeline;
+  const groupedTimeline = groupTimelineEvents(filteredTimeline);
+  const needsTimelineCollapse =
+    !showAllTimeline && groupedTimeline.length > TIMELINE_COLLAPSE_LIMIT;
+  const visibleTimelineEntries = needsTimelineCollapse
+    ? groupedTimeline.filter(
+        (entry, idx) =>
+          idx >= groupedTimeline.length - TIMELINE_COLLAPSE_LIMIT ||
+          Boolean(entry.item?.isCurrentIssue),
+      )
+    : groupedTimeline;
+  const hiddenEarlierCount = groupedTimeline.length - visibleTimelineEntries.length;
+
+  const toggleIncidentGroup = (groupKey) => {
+    setExpandedIncidentGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(groupKey)) next.delete(groupKey);
+      else next.add(groupKey);
+      return next;
+    });
+  };
 
   const nextActionIcon =
     vm.tone === 'danger'
@@ -474,6 +490,7 @@ const App = () => {
     clearPreview(previewKey);
     setPanelData(updated);
     setEditingClass(false);
+    setEditingControl(false);
     setActionBanner(null);
     setPendingWrite(null);
     setReplacementActionKey(null);
@@ -487,10 +504,10 @@ const App = () => {
           <Stack grow="fill" space="space.150">
             <Inline spread="space-between" alignBlock="center" shouldWrap>
               <Inline space="space.075" alignBlock="center" shouldWrap>
-                <Lozenge appearance={vm.lozengeAppearance} isBold>
+                <Lozenge appearance={vm.lozengeAppearance} isBold maxWidth="none">
                   {vm.wording}
                 </Lozenge>
-                {vm.sourceBadge && <Lozenge appearance="default">{vm.sourceBadge}</Lozenge>}
+                {vm.sourceBadge && <Lozenge appearance="default" maxWidth="none">{vm.sourceBadge}</Lozenge>}
               </Inline>
               {vm.showPrinciplePill && (
                 <Tooltip content={EN.panel.principleTooltip}>
@@ -577,18 +594,67 @@ const App = () => {
             )}
           </Stack>
 
-          {/* 2. Learning Progress (Native ProgressTracker for existing stages) */}
+          {/* 1b. Action Closure Prevent Banner (BUG-21: visible immediately on Done corrective actions lacking evidence) */}
+          {vm.actionClosureWarning && !vm.isDegraded && (
+            <SectionMessage appearance="warning" title={EN.panel.actionClosurePrefix}>
+              <Stack space="space.100">
+                <Inline space="space.075" alignBlock="center" shouldWrap>
+                  <Lozenge appearance="moved" isBold maxWidth="none">
+                    {vm.actionClosureWarning.badge}
+                  </Lozenge>
+                </Inline>
+                <Text size="small">{vm.actionClosureWarning.message}</Text>
+                {vm.canOpenEvidenceModal && !isSyncLocked && (
+                  <Inline>
+                    <Button
+                      appearance="primary"
+                      iconBefore="add"
+                      onClick={() => openAddEvidenceModal({ replacement: false })}
+                    >
+                      {EN.scenarios.addEvidence.primaryCta}
+                    </Button>
+                  </Inline>
+                )}
+              </Stack>
+            </SectionMessage>
+          )}
+
+          {/* 2. Learning Progress (Native Icon Stepper) */}
           {vm.learningProgress.visible && (
             <Box xcss={sectionDividerStyle}>
               <Stack grow="fill" space="space.100">
                 <Heading size="small" as="h4">
                   {EN.panel.progressHeading}
                 </Heading>
-                <ProgressTracker
-                  items={vm.learningProgress.items}
-                  spacing="comfortable"
-                  label={EN.panel.progressHeading}
-                />
+                <Inline spread="space-between" alignBlock="center" space="space.100">
+                  {vm.learningProgress.items.map((step, index) => (
+                    <React.Fragment key={step.id}>
+                      {index > 0 && (
+                        <Icon
+                          glyph="chevron-right"
+                          color="color.icon.subtle"
+                          size="small"
+                          label=""
+                        />
+                      )}
+                      <Inline space="space.075" alignBlock="center">
+                        <Icon
+                          glyph={step.iconGlyph}
+                          color={step.iconColor}
+                          size="small"
+                          label=""
+                        />
+                        <Text
+                          size="small"
+                          weight={step.status === 'unvisited' ? 'regular' : 'semibold'}
+                          color={step.labelColor}
+                        >
+                          {step.label}
+                        </Text>
+                      </Inline>
+                    </React.Fragment>
+                  ))}
+                </Inline>
                 {vm.learningProgress.isChallenged && (
                   <Text size="small" color="color.text.danger">
                     {EN.panel.progressChallengedHint}
@@ -728,7 +794,7 @@ const App = () => {
                     </Text>
                     {vm.challengedInfo.recurrences.map((rec) => (
                       <Inline key={rec.key} space="space.075" alignBlock="center" shouldWrap>
-                        <Lozenge appearance="removed">{rec.key}</Lozenge>
+                        <Lozenge appearance="removed" maxWidth="none">{rec.key}</Lozenge>
                         {rec.priority && <Badge>{rec.priority}</Badge>}
                         <Text size="small">
                           {rec.summary || 'Recurrence'} ({rec.occurredAt || '—'})
@@ -755,15 +821,29 @@ const App = () => {
             </Box>
           )}
 
-          {/* 6. Inline Classification when Unconfirmed */}
+          {/* 6. Inline Classification when Unconfirmed, or Inline Control Config on Action without Control */}
           {vm.showInlineClassification && (
             <ClassificationSection
               issueKey={issue.key}
               confirmationState={confirmationState}
               suggestedClasses={suggestedClasses}
+              timeZone={jiraTimeZone}
               onUpdated={handleClassUpdated}
             />
           )}
+
+          {!vm.showInlineClassification &&
+            issue.kind === 'corrective-action' &&
+            !issue.controlId &&
+            !vm.isDegraded && (
+              <ControlConfigSection
+                issueKey={issue.key}
+                currentControlId=""
+                availableControls={panelData.availableControls || []}
+                timeZone={jiraTimeZone}
+                onUpdated={handleClassUpdated}
+              />
+            )}
 
           {/* 7. Clean Borderless Vertical Learning Timeline */}
           <Box xcss={sectionDividerStyle}>
@@ -777,9 +857,32 @@ const App = () => {
                 </Text>
               </Inline>
 
+              {/* UX-11A: Failure class context, component tags, and relation explanation */}
+              {vm.timelineContext && (
+                <Box xcss={sunkenBoxStyle}>
+                  <Stack space="space.050">
+                    {(vm.timelineContext.className || vm.timelineContext.components.length > 0) && (
+                      <Inline space="space.075" alignBlock="center" shouldWrap>
+                        {vm.timelineContext.className && (
+                          <Text size="small" weight="semibold">
+                            {vm.timelineContext.className}
+                          </Text>
+                        )}
+                        {vm.timelineContext.components.map((comp) => (
+                          <Tag key={comp} text={comp} />
+                        ))}
+                      </Inline>
+                    )}
+                    <Text size="small" color="color.text.subtle">
+                      {vm.timelineContext.explanation}
+                    </Text>
+                  </Stack>
+                </Box>
+              )}
+
               {timelineFilter !== 'all' && (
                 <Inline spread="space-between" alignBlock="center" shouldWrap>
-                  <Lozenge appearance="inprogress">
+                  <Lozenge appearance="inprogress" maxWidth="none">
                     {timelineFilter === 'incident'
                       ? EN.panel.timelineFilterIncidents
                       : EN.panel.timelineFilterActions}
@@ -802,7 +905,8 @@ const App = () => {
                 </Text>
               ) : (
                 <Stack grow="fill" space="space.050">
-                  {filteredTimeline.length > TIMELINE_COLLAPSE_LIMIT && (
+                  {(hiddenEarlierCount > 0 || showAllTimeline) &&
+                    groupedTimeline.length > TIMELINE_COLLAPSE_LIMIT && (
                     <Inline>
                       <Button
                         appearance="subtle"
@@ -817,44 +921,94 @@ const App = () => {
                     </Inline>
                   )}
 
-                  {visibleTimeline.map((item) => (
-                    <Box key={item.key} xcss={timelineRowStyle}>
-                      <Inline space="space.150" alignBlock="start">
-                        <Icon
-                          glyph={item.iconGlyph}
-                          color={item.iconColor}
-                          size="small"
-                          label=""
-                        />
-                        <Stack grow="fill" space="space.025">
-                          <Inline spread="space-between" alignBlock="center" shouldWrap>
-                            <Text size="small" color="color.text.subtle">
-                              {`${item.date} · ${item.badgeLabel}`}
-                            </Text>
-                            {item.statusLabel && (
-                              <Lozenge appearance={item.statusAppearance}>
-                                {item.statusLabel}
-                              </Lozenge>
+                  {visibleTimelineEntries.map((entry) => {
+                    const renderTimelineItem = (item) => (
+                      <Box
+                        key={item.key}
+                        xcss={item.isCurrentIssue ? currentTimelineRowStyle : timelineRowStyle}
+                      >
+                        <Inline space="space.150" alignBlock="start">
+                          <Icon
+                            glyph={item.iconGlyph}
+                            color={item.iconColor}
+                            size="small"
+                            label=""
+                          />
+                          <Stack grow="fill" space="space.025">
+                            <Inline spread="space-between" alignBlock="center" shouldWrap>
+                              <Inline space="space.075" alignBlock="center" shouldWrap>
+                                <Text size="small" color="color.text.subtle">
+                                  {`${item.date} · ${item.badgeLabel}${item.relationTag ? ` · ${item.relationTag}` : ''}`}
+                                </Text>
+                                {item.isCurrentIssue && (
+                                  <Lozenge appearance="inprogress" isBold maxWidth="none">
+                                    {EN.panel.currentIssueBadge}
+                                  </Lozenge>
+                                )}
+                              </Inline>
+                              {item.statusLabel && (
+                                <Lozenge appearance={item.statusAppearance} maxWidth="none">
+                                  {item.statusLabel}
+                                </Lozenge>
+                              )}
+                            </Inline>
+                            {item.url && !item.isRestricted ? (
+                              <Link href={item.url} openNewTab>
+                                {item.title}
+                              </Link>
+                            ) : (
+                              <Text size="small" weight={item.isRestricted ? 'regular' : 'semibold'}>
+                                {item.title}
+                              </Text>
                             )}
-                          </Inline>
-                          {item.url && !item.isRestricted ? (
-                            <Link href={item.url} openNewTab>
-                              {item.title}
-                            </Link>
-                          ) : (
-                            <Text size="small" weight={item.isRestricted ? 'regular' : 'semibold'}>
-                              {item.title}
-                            </Text>
-                          )}
-                          {item.note && (
-                            <Text size="small" color="color.text.subtle">
-                              {item.note}
-                            </Text>
-                          )}
-                        </Stack>
-                      </Inline>
-                    </Box>
-                  ))}
+                            {item.note && (
+                              <Text size="small" color="color.text.subtle">
+                                {item.note}
+                              </Text>
+                            )}
+                          </Stack>
+                        </Inline>
+                      </Box>
+                    );
+
+                    if (entry.type === 'incident-group') {
+                      const isGroupExpanded = expandedIncidentGroups.has(entry.key);
+                      return (
+                        <Box key={entry.key} xcss={incidentGroupRowStyle}>
+                          <Stack grow="fill" space="space.075">
+                            <Inline spread="space-between" alignBlock="center" shouldWrap>
+                              <Inline space="space.100" alignBlock="center" shouldWrap>
+                                <Icon
+                                  glyph="status-error"
+                                  color="color.icon.danger"
+                                  size="small"
+                                  label=""
+                                />
+                                <Text size="small" weight="semibold">
+                                  {EN.panel.incidentGroupLabel(entry.count, entry.dateRangeLabel)}
+                                </Text>
+                              </Inline>
+                              <Button
+                                appearance="subtle"
+                                spacing="compact"
+                                iconBefore={isGroupExpanded ? 'chevron-down' : 'chevron-right'}
+                                onClick={() => toggleIncidentGroup(entry.key)}
+                              >
+                                {isGroupExpanded ? EN.panel.incidentGroupHide : EN.panel.incidentGroupShow}
+                              </Button>
+                            </Inline>
+                            {isGroupExpanded && (
+                              <Stack grow="fill" space="space.050">
+                                {entry.items.map((sub) => renderTimelineItem(sub))}
+                              </Stack>
+                            )}
+                          </Stack>
+                        </Box>
+                      );
+                    }
+
+                    return renderTimelineItem(entry.item);
+                  })}
 
                   {vm.awaitingVerification && timelineFilter === 'all' && (
                     <Box xcss={timelineRowStyle}>
@@ -939,30 +1093,55 @@ const App = () => {
                         ))}
                       </Inline>
 
-                      {panelData.ruleEvaluation?.expectedControlId && (
+                      {(panelData.ruleEvaluation?.expectedControlId || issue.controlId) && (
                         <Inline space="space.075" alignBlock="center" shouldWrap>
                           <Text size="small" weight="semibold">
                             {EN.panel.expectedControlLabel}:
                           </Text>
                           <Tooltip content={EN.panel.expectedControlLabel}>
-                            <Code>{panelData.ruleEvaluation.expectedControlId}</Code>
+                            <Code>{issue.controlId || panelData.ruleEvaluation.expectedControlId}</Code>
                           </Tooltip>
                         </Inline>
                       )}
 
+                      {issue.kind === 'corrective-action' && !issue.controlId && (
+                        <Text size="small" color="color.text.warning">
+                          {EN.panel.expectedControlLabel}: {EN.panel.missingControlText}
+                        </Text>
+                      )}
+
                       {!editingClass ? (
-                        <Inline>
+                        <Inline space="space.100" alignBlock="center" shouldWrap>
                           <Button appearance="default" onClick={() => setEditingClass(true)}>
                             {EN.panel.changeOrUndo}
                           </Button>
+                          {issue.kind === 'corrective-action' && !editingControl && (
+                            <Button appearance="subtle" onClick={() => setEditingControl(true)}>
+                              {issue.controlId
+                                ? EN.panel.changeControlBtn
+                                : EN.panel.configureControlBtn}
+                            </Button>
+                          )}
                         </Inline>
                       ) : (
                         <ClassificationSection
                           issueKey={issue.key}
                           confirmationState={confirmationState}
                           suggestedClasses={suggestedClasses}
+                          timeZone={jiraTimeZone}
                           onUpdated={handleClassUpdated}
                           onCancelEdit={() => setEditingClass(false)}
+                        />
+                      )}
+
+                      {editingControl && issue.kind === 'corrective-action' && (
+                        <ControlConfigSection
+                          issueKey={issue.key}
+                          currentControlId={issue.controlId || ''}
+                          availableControls={panelData.availableControls || []}
+                          timeZone={jiraTimeZone}
+                          onUpdated={handleClassUpdated}
+                          onCancelEdit={() => setEditingControl(false)}
                         />
                       )}
                     </Stack>
@@ -1010,10 +1189,10 @@ const App = () => {
                           <Stack space="space.075">
                             <Inline spread="space-between" alignBlock="center" shouldWrap>
                               <Inline space="space.075" alignBlock="center" shouldWrap>
-                                <Lozenge appearance={entry.resultAppearance}>
+                                <Lozenge appearance={entry.resultAppearance} maxWidth="none">
                                   {entry.revocation ? EN.panel.historyRevokedBadge : entry.result}
                                 </Lozenge>
-                                <Lozenge appearance="default">{entry.sourceLabel}</Lozenge>
+                                <Lozenge appearance="default" maxWidth="none">{entry.sourceLabel}</Lozenge>
                               </Inline>
                               {entry.canRevoke && !isSyncLocked && (
                                 <Button appearance="subtle" onClick={() => setRevokeTarget(entry)}>
@@ -1122,9 +1301,11 @@ const App = () => {
         isReplacement={evidenceIsReplacement}
         classId={issue.failureClass?.classId}
         actions={vm.evidenceActions}
+        availableControls={panelData.availableControls || []}
         preferredActionKey={modalPreferredActionKey}
         jiraTimeZone={jiraTimeZone}
         contextLoaded={contextLoaded}
+        timeZone={jiraTimeZone}
         onClose={() => setEvidenceModalOpen(false)}
         onSaved={handleEvidenceSaved}
       />
@@ -1133,6 +1314,7 @@ const App = () => {
         isOpen={Boolean(revokeTarget)}
         classId={issue.failureClass?.classId}
         record={revokeTarget}
+        timeZone={jiraTimeZone}
         onClose={() => setRevokeTarget(null)}
         onRevoked={handleEvidenceRevoked}
       />

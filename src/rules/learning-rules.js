@@ -51,16 +51,68 @@ function isAfterTimestamp(later, earlier) {
   return String(later).slice(0, 10) > String(earlier).slice(0, 10);
 }
 
+function normalizeValidTimeZone(timeZone) {
+  if (typeof timeZone !== 'string' || !timeZone.trim()) return null;
+  const clean = timeZone.trim();
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: clean });
+    return clean;
+  } catch {
+    return null;
+  }
+}
+
+function formatOffsetLabel(offsetMinutes) {
+  if (offsetMinutes === 0) return '+00:00';
+  const sign = offsetMinutes >= 0 ? '+' : '-';
+  const abs = Math.abs(offsetMinutes);
+  const hh = String(Math.floor(abs / 60)).padStart(2, '0');
+  const mm = String(abs % 60).padStart(2, '0');
+  return `${sign}${hh}:${mm}`;
+}
+
 /**
- * Formats an ISO timestamp (`YYYY-MM-DDTHH:mm:ss...`) as `YYYY-MM-DD HH:mm:ss`
- * while preserving date-only (`YYYY-MM-DD`) values untouched.
+ * Formats an ISO timestamp (`YYYY-MM-DDTHH:mm:ss...`) as `YYYY-MM-DD HH:mm (<tz>, ±HH:mm)`
+ * in the viewer's timezone when provided (or `YYYY-MM-DD HH:mm (UTC)` for `'UTC'`),
+ * while preserving date-only (`YYYY-MM-DD`) values and legacy no-timezone callers untouched.
  */
-export function formatDisplayDate(val) {
+export function formatDisplayDate(val, timeZone = null) {
   if (!val) return '';
   if (hasTimeComponent(val)) {
     const ms = Date.parse(val);
     if (!Number.isNaN(ms)) {
-      return new Date(ms).toISOString().slice(0, 19).replace('T', ' ');
+      const zone = normalizeValidTimeZone(timeZone);
+      if (!zone) {
+        return new Date(ms).toISOString().slice(0, 19).replace('T', ' ');
+      }
+      if (zone.toUpperCase() === 'UTC' || zone === 'Etc/UTC') {
+        return `${new Date(ms).toISOString().slice(0, 16).replace('T', ' ')} (UTC)`;
+      }
+      const fmt = new Intl.DateTimeFormat('en-CA', {
+        timeZone: zone,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23',
+      });
+      const map = {};
+      for (const part of fmt.formatToParts(new Date(ms))) {
+        if (part.type !== 'literal') map[part.type] = Number(part.value);
+      }
+      const hour = map.hour === 24 ? 0 : map.hour;
+      const yyyy = String(map.year).padStart(4, '0');
+      const mm = String(map.month).padStart(2, '0');
+      const dd = String(map.day).padStart(2, '0');
+      const hh = String(hour).padStart(2, '0');
+      const min = String(map.minute).padStart(2, '0');
+      const offsetMinutes = Math.round(
+        (Date.UTC(map.year, map.month - 1, map.day, hour, map.minute, 0) -
+          Math.floor(ms / 60000) * 60000) /
+          60000,
+      );
+      return `${yyyy}-${mm}-${dd} ${hh}:${min} (${zone}, ${formatOffsetLabel(offsetMinutes)})`;
     }
   }
   return String(val).slice(0, 10);
@@ -158,7 +210,7 @@ export function validateEvidenceSubmission(input, expectedControlId) {
  *
  * @param {{ target: object, relatedIssues: object[], pages: object[] }} context
  */
-export function evaluateLearningStatus({ target, relatedIssues = [], pages = [] }) {
+export function evaluateLearningStatus({ target, relatedIssues = [], pages = [], timeZone = null }) {
   const seenKeys = new Set();
   const allIssues = [];
   for (const item of [target, ...relatedIssues]) {
@@ -348,7 +400,7 @@ export function evaluateLearningStatus({ target, relatedIssues = [], pages = [] 
     if (latestPostmortemDate && isAfterTimestamp(latestPostmortemDate, rb.updatedAt)) {
       const label = /^runbook\b/i.test(rb.title) ? `"${rb.title}"` : `Runbook "${rb.title}"`;
       reasons.push(
-        `${label} was last updated ${formatDisplayDate(rb.updatedAt)}, before the postmortem (${formatDisplayDate(latestPostmortemDate)})`,
+        `${label} was last updated ${formatDisplayDate(rb.updatedAt, timeZone)}, before the postmortem (${formatDisplayDate(latestPostmortemDate, timeZone)})`,
       );
     }
   }
@@ -389,13 +441,13 @@ export function evaluateLearningStatus({ target, relatedIssues = [], pages = [] 
   const challengedInfo =
     status === 'Challenged'
       ? {
-          latestVerifiedAt: formatDisplayDate(latestVerifiedAt),
+          latestVerifiedAt: formatDisplayDate(latestVerifiedAt, timeZone),
           latestEvidenceTitle:
             latestAcceptedEvidence?.title || 'Previous verification evidence',
           latestEvidenceUrl: latestAcceptedEvidence?.url || null,
           recurrences: postVerificationRecurrences.map((i) => ({
             key: i.key,
-            occurredAt: formatDisplayDate(i.occurredAt),
+            occurredAt: formatDisplayDate(i.occurredAt, timeZone),
             summary: i.summary || '',
             priority: i.priority || null,
           })),
@@ -404,11 +456,11 @@ export function evaluateLearningStatus({ target, relatedIssues = [], pages = [] 
 
   if (status === 'Challenged') {
     reasons.unshift(
-      `Control was verified on ${formatDisplayDate(latestVerifiedAt)} (${latestAcceptedEvidence?.title || 'evidence'}), but ${postVerificationRecurrences.length} incident(s) recurred afterward (${postVerificationRecurrences.map((i) => i.key).join(', ')}). Re-check verification conditions.`,
+      `Control was verified on ${formatDisplayDate(latestVerifiedAt, timeZone)} (${latestAcceptedEvidence?.title || 'evidence'}), but ${postVerificationRecurrences.length} incident(s) recurred afterward (${postVerificationRecurrences.map((i) => i.key).join(', ')}). Re-check verification conditions.`,
     );
   } else if (status === 'Verified' && latestAcceptedEvidence) {
     reasons.unshift(
-      `Verified on ${formatDisplayDate(latestVerifiedAt) || 'recorded date'} via "${latestAcceptedEvidence.title}" (control: ${latestAcceptedEvidence.controlId}, reviewer: ${latestAcceptedEvidence.reviewer})`,
+      `Verified on ${formatDisplayDate(latestVerifiedAt, timeZone) || 'recorded date'} via "${latestAcceptedEvidence.title}" (control: ${latestAcceptedEvidence.controlId}, reviewer: ${latestAcceptedEvidence.reviewer})`,
     );
   }
 
@@ -443,7 +495,7 @@ export function evaluateLearningStatus({ target, relatedIssues = [], pages = [] 
  * Builds a chronologically sorted timeline of incidents, Confluence docs,
  * corrective actions, and accepted verification evidence for UI display.
  */
-export function buildTimelineEvents({ target, relatedIssues = [], pages = [] }) {
+export function buildTimelineEvents({ target, relatedIssues = [], pages = [], timeZone = null }) {
   const seenKeys = new Set();
   const events = [];
 
@@ -481,7 +533,7 @@ export function buildTimelineEvents({ target, relatedIssues = [], pages = [] }) 
     seenKeys.add(item.key);
 
     events.push({
-      date: formatDisplayDate(item.occurredAt),
+      date: formatDisplayDate(item.occurredAt, timeZone),
       timestamp: item.occurredAt || '',
       kind: item.kind,
       keyOrId: item.key,
@@ -500,7 +552,7 @@ export function buildTimelineEvents({ target, relatedIssues = [], pages = [] }) 
       for (const ev of item.evidence || []) {
         if (item.statusCategory === 'done' && isEvidenceAccepted(ev, item)) {
           events.push({
-            date: formatDisplayDate(evidenceTime(ev)),
+            date: formatDisplayDate(evidenceTime(ev), timeZone),
             timestamp: evidenceTime(ev) || '',
             kind: 'evidence',
             keyOrId: `${item.key} · Evidence`,
@@ -521,7 +573,7 @@ export function buildTimelineEvents({ target, relatedIssues = [], pages = [] }) 
         date: '',
         timestamp: '',
         kind: 'insufficient_access',
-        keyOrId: `Page ${page.pageId}`,
+        keyOrId: 'Restricted page',
         title: 'Restricted Confluence page',
         url: null,
         statusLabel: 'Insufficient access',
@@ -534,7 +586,7 @@ export function buildTimelineEvents({ target, relatedIssues = [], pages = [] }) 
         date: '',
         timestamp: '',
         kind: 'insufficient_access',
-        keyOrId: `Page ${page.pageId}`,
+        keyOrId: 'Unavailable page',
         title: 'Unavailable Confluence page',
         url: null,
         statusLabel: 'Read error',
@@ -545,7 +597,7 @@ export function buildTimelineEvents({ target, relatedIssues = [], pages = [] }) 
 
     const docType =
       page.docType === 'runbook' || page.docType === 'postmortem' ? page.docType : 'unknown';
-    const displayDate = formatDisplayDate(page.updatedAt);
+    const displayDate = formatDisplayDate(page.updatedAt, timeZone);
     events.push({
       date: displayDate,
       timestamp: page.updatedAt || '',

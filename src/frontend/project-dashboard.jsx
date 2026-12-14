@@ -52,6 +52,8 @@ import {
   sunkenBoxStyle,
   metricPairStyle,
   queueStyle,
+  statusPillStyles,
+  statusPillTextColors,
   tablePanelStyle,
 } from './components/ui-tokens.js';
 import { EN } from './i18n/en.js';
@@ -94,10 +96,11 @@ function saveFilterPreference(filterKey) {
 
 const DASHBOARD_HEAD = {
   cells: [
-    { key: 'class', content: EN.dashboard.tableHeaders.failureClass, width: 31 },
-    { key: 'statusDue', content: EN.dashboard.statusDue, width: 25 },
-    { key: 'nextStep', content: EN.dashboard.tableHeaders.nextStep, width: 32 },
-    { key: 'action', content: EN.dashboard.tableHeaders.action, width: 12 },
+    { key: 'class', content: EN.dashboard.tableHeaders.failureClass, width: 24 },
+    { key: 'status', content: EN.dashboard.tableHeaders.status, width: 22 },
+    { key: 'actionDue', content: EN.dashboard.tableHeaders.actionDue, width: 20 },
+    { key: 'nextStep', content: EN.dashboard.tableHeaders.nextStep, width: 22 },
+    { key: 'latestIncident', content: EN.dashboard.tableHeaders.latestIncident, width: 12 },
   ],
 };
 
@@ -159,6 +162,7 @@ const App = () => {
   const [error, setError] = useState('');
   const [filter, setFilter] = useState(() => readSavedFilter());
   const [expandedClassIds, setExpandedClassIds] = useState(() => new Set());
+  const [expandedDetailIds, setExpandedDetailIds] = useState(() => new Set());
   const [showUnclassified, setShowUnclassified] = useState(false);
   const [lastUpdatedLabel, setLastUpdatedLabel] = useState('');
   const [filterExitNames, setFilterExitNames] = useState([]);
@@ -187,7 +191,7 @@ const App = () => {
       setError('');
       try {
         const res = /** @type {{status: string, classes?: object[]}} */ (await invoke('getDashboardData', {
-          timeZone: jiraTimeZone || undefined,
+          timeZone: jiraTimeZone || effectiveTz || undefined,
         }));
         if (reqId !== loadReqIdRef.current) return;
         setData(res);
@@ -241,6 +245,15 @@ const App = () => {
 
   const toggleExpandClass = (classId) => {
     setExpandedClassIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(classId)) next.delete(classId);
+      else next.add(classId);
+      return next;
+    });
+  };
+
+  const toggleDetails = (classId) => {
+    setExpandedDetailIds((prev) => {
       const next = new Set(prev);
       if (next.has(classId)) next.delete(classId);
       else next.add(classId);
@@ -339,7 +352,7 @@ const App = () => {
                   <Tag key={comp} text={comp} />
                 ))}
                 {requiredControls > 1 && (
-                  <Lozenge appearance="default">
+                  <Lozenge appearance="default" maxWidth="none">
                     {`${verifiedControls}/${requiredControls} controls`}
                   </Lozenge>
                 )}
@@ -362,54 +375,98 @@ const App = () => {
           ),
         },
         {
-          key: 'statusDue',
+          key: 'status',
           content: (
-            <Stack space="space.050">
-              <Inline space="space.050" alignBlock="center" shouldWrap>
-                <Lozenge appearance={visuals.lozengeAppearance}>
+            <Inline space="space.050" alignBlock="center" shouldWrap>
+              <Box xcss={statusPillStyles[visuals.tone]}>
+                <Text size="small" weight="bold" color={statusPillTextColors[visuals.tone]}>
                   {cls.wording}
+                </Text>
+              </Box>
+              {cls.sourceLabel && (
+                <Lozenge appearance="default" maxWidth="none">
+                  {cls.sourceLabel}
                 </Lozenge>
-                {cls.sourceLabel && <Lozenge appearance="default">{cls.sourceLabel}</Lozenge>}
-              </Inline>
-              {cls.restricted ? (
-                <Lozenge appearance="default">{EN.dashboard.dueRestricted}</Lozenge>
-              ) : cls.overdueSince ? (
-                <Text size="small" color="color.text.danger">
-                  {EN.dashboard.dueOverdue(cls.overdueSince)}
-                </Text>
-              ) : (
-                <Text size="small" color="color.text.subtle">
-                  {EN.dashboard.dueNone}
-                </Text>
               )}
-            </Stack>
+            </Inline>
           ),
+        },
+        {
+          key: 'actionDue',
+          content:
+            cls.dueStatus === 'not_applicable' ? (
+              <Text size="small" color="color.text.subtle">
+                {EN.dashboard.dueNotApplicable}
+              </Text>
+            ) : (
+              <Stack space="space.025" alignInline="start">
+                {cls.dueActionKey &&
+                  (cls.dueActionUrl ? (
+                    <Link href={cls.dueActionUrl} openNewTab>
+                      {`${cls.dueActionKey} ↗`}
+                    </Link>
+                  ) : (
+                    <Code>{cls.dueActionKey}</Code>
+                  ))}
+                {cls.dueStatus === 'restricted' || cls.restricted ? (
+                  <Lozenge appearance="default" maxWidth="none">
+                    {EN.dashboard.dueRestricted}
+                  </Lozenge>
+                ) : cls.dueStatus === 'overdue' || cls.overdueSince ? (
+                  <Text size="small" color="color.text.danger">
+                    {EN.dashboard.dueOverdue(cls.overdueSince || cls.dueDate)}
+                  </Text>
+                ) : cls.dueStatus === 'due_today' && cls.dueDate ? (
+                  <Text size="small" color="color.text.warning">
+                    {EN.dashboard.dueToday(cls.dueDate)}
+                  </Text>
+                ) : cls.dueStatus === 'upcoming' && cls.dueDate ? (
+                  <Text size="small" color="color.text.subtle">
+                    {EN.dashboard.dueUpcoming(cls.dueDate)}
+                  </Text>
+                ) : (
+                  <Text size="small" color="color.text.subtle">
+                    {EN.dashboard.dueNone}
+                  </Text>
+                )}
+              </Stack>
+            ),
         },
         {
           key: 'nextStep',
-          content: (
-            <Stack space="space.050">
-              <Text weight="semibold">{cls.nextStepLabel}</Text>
-              <Tooltip content={cls.topReason}>
-                <Text size="small" color="color.text.subtle" maxLines={2}>
-                  {cls.topReason}
-                </Text>
-              </Tooltip>
-            </Stack>
-          ),
+          content: (() => {
+            const isDetailsOpen = expandedDetailIds.has(cls.classId);
+            return (
+              <Stack space="space.050" alignInline="start">
+                <Text weight="semibold">{cls.nextStepLabel}</Text>
+                {cls.topReason && (
+                  <Button
+                    appearance="subtle"
+                    spacing="compact"
+                    iconBefore={isDetailsOpen ? 'chevron-down' : 'chevron-right'}
+                    onClick={() => toggleDetails(cls.classId)}
+                  >
+                    {isDetailsOpen ? EN.dashboard.hideDetails : EN.dashboard.showDetails}
+                  </Button>
+                )}
+                {isDetailsOpen && cls.topReason && (
+                  <Text size="small" color="color.text.subtle">
+                    {cls.topReason}
+                  </Text>
+                )}
+              </Stack>
+            );
+          })(),
         },
         {
-          key: 'action',
+          key: 'latestIncident',
           content:
-            cls.primaryIssueKey && cls.primaryIssueUrl ? (
-              <LinkButton
-                href={cls.primaryIssueUrl}
-                target="_blank"
-                appearance="link"
-                spacing="compact"
-              >
-                {cls.primaryIssueKey} ↗
-              </LinkButton>
+            cls.latestIncidentKey && cls.latestIncidentUrl ? (
+              <Link href={cls.latestIncidentUrl} openNewTab>
+                {`${cls.latestIncidentKey} ↗`}
+              </Link>
+            ) : cls.latestIncidentKey ? (
+              <Code>{cls.latestIncidentKey}</Code>
             ) : (
               <Text size="small" color="color.text.subtle">
                 —
@@ -497,13 +554,26 @@ const App = () => {
                                 ? 'removed'
                                 : 'moved'
                           }
+                          maxWidth="none"
                         >
                           {EN.dashboard.nextStepLabels[act.nextStep] || act.nextStep}
                         </Lozenge>
-                        {act.overdueSince ? (
-                          <Lozenge appearance="removed">
-                            {EN.dashboard.dueOverdue(act.overdueSince)}
+                        {act.dueStatus === 'restricted' ? (
+                          <Lozenge appearance="default" maxWidth="none">
+                            {EN.dashboard.dueRestricted}
                           </Lozenge>
+                        ) : act.dueStatus === 'overdue' || act.overdueSince ? (
+                          <Lozenge appearance="removed" maxWidth="none">
+                            {EN.dashboard.dueOverdue(act.overdueSince || act.dueDate)}
+                          </Lozenge>
+                        ) : act.dueStatus === 'due_today' && act.dueDate ? (
+                          <Lozenge appearance="moved" maxWidth="none">
+                            {EN.dashboard.dueToday(act.dueDate)}
+                          </Lozenge>
+                        ) : act.dueStatus === 'upcoming' && act.dueDate ? (
+                          <Text size="small" color="color.text.subtle">
+                            {EN.dashboard.dueUpcoming(act.dueDate)}
+                          </Text>
                         ) : (
                           <Text size="small" color="color.text.subtle">
                             {EN.dashboard.dueNone}

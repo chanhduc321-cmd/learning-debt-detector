@@ -22,6 +22,7 @@ import {
   clearFailureClass,
   confirmFailureClass,
   loadLearningContext,
+  saveActionControl,
 } from './services/atlassian-data.js';
 import {
   buildTimelineEvents,
@@ -30,8 +31,20 @@ import {
 
 const resolver = new Resolver();
 
+function resolveTimeZoneFromRequest(req) {
+  const raw = req?.payload?.timeZone;
+  if (typeof raw !== 'string' || !raw.trim()) return 'UTC';
+  const zone = raw.trim();
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: zone });
+    return zone;
+  } catch {
+    return 'UTC';
+  }
+}
+
 /** Loads and formats the complete view model for the Issue Panel. */
-async function buildPanelViewModel(issueKey, siteUrl = null, timings = {}, cache = {}) {
+async function buildPanelViewModel(issueKey, siteUrl = null, timings = {}, cache = {}, timeZone = 'UTC') {
   const ctx = await loadLearningContext(issueKey, siteUrl, { includeBody: false, timings, ...cache });
   if (ctx.status !== 'ok') {
     return {
@@ -41,19 +54,21 @@ async function buildPanelViewModel(issueKey, siteUrl = null, timings = {}, cache
     };
   }
 
-  const { target, confirmedRelated, pages, suggestedClasses } = ctx;
+  const { target, confirmedRelated, pages, suggestedClasses, availableControls = [] } = ctx;
 
   const start = Date.now();
   const ruleEvaluation = evaluateLearningStatus({
     target,
     relatedIssues: confirmedRelated,
     pages,
+    timeZone,
   });
 
   const timeline = buildTimelineEvents({
     target,
     relatedIssues: confirmedRelated,
     pages,
+    timeZone,
   });
 
   timings.rulesAndTimelineMs = Date.now() - start;
@@ -68,12 +83,14 @@ async function buildPanelViewModel(issueKey, siteUrl = null, timings = {}, cache
       components: target.components,
       failureClass: target.failureClass,
       controlId: target.controlId,
+      controlName: target.controlName || null,
     },
     confirmationState: target.failureClass ? 'confirmed' : 'unconfirmed',
     nextStep: !target.failureClass && !['Incomplete data', 'Insufficient access'].includes(ruleEvaluation.status)
       ? 'confirmClass' : nextStep(ruleEvaluation),
     evidenceHistory: evidenceHistory(target, confirmedRelated),
     suggestedClasses,
+    availableControls,
     evidenceActions: evidenceOptions(target, confirmedRelated, ruleEvaluation.targetActionKey),
     ruleEvaluation,
     timeline,
@@ -83,13 +100,14 @@ async function buildPanelViewModel(issueKey, siteUrl = null, timings = {}, cache
 resolver.define('getPanelData', async (req) => {
   const issueKey = req.context?.extension?.issue?.key;
   const siteUrl = req.context?.siteUrl || null;
+  const timeZone = resolveTimeZoneFromRequest(req);
   const start = Date.now();
   const timings = {};
   try {
     return await buildPanelViewModel(issueKey, siteUrl, timings, {
       viewer: req.context?.accountId,
       bypass: req.payload?.bypassCache === true,
-    });
+    }, timeZone);
   } finally {
     console.log('[panel:getPanelData]', JSON.stringify({ ...timings, totalMs: Date.now() - start }));
   }
@@ -98,19 +116,32 @@ resolver.define('getPanelData', async (req) => {
 resolver.define('confirmClass', async (req) => {
   const issueKey = req.context?.extension?.issue?.key;
   const siteUrl = req.context?.siteUrl || null;
-  const { classId, name } = req.payload || {};
+  const timeZone = resolveTimeZoneFromRequest(req);
+  const { classId, name, controlId, controlName } = req.payload || {};
   const confirmedBy = req.context?.accountId || 'user';
   console.log(`[panel:confirmClass] issueKey=${issueKey} classId=${classId || '(auto)'} name="${name}"`);
-  await confirmFailureClass(issueKey, { classId, name, confirmedBy });
-  return buildPanelViewModel(issueKey, siteUrl);
+  await confirmFailureClass(issueKey, { classId, name, confirmedBy, controlId, controlName });
+  return buildPanelViewModel(issueKey, siteUrl, {}, {}, timeZone);
 });
 
 resolver.define('clearClass', async (req) => {
   const issueKey = req.context?.extension?.issue?.key;
   const siteUrl = req.context?.siteUrl || null;
+  const timeZone = resolveTimeZoneFromRequest(req);
   console.log(`[panel:clearClass] issueKey=${issueKey}`);
   await clearFailureClass(issueKey);
-  return buildPanelViewModel(issueKey, siteUrl);
+  return buildPanelViewModel(issueKey, siteUrl, {}, {}, timeZone);
+});
+
+resolver.define('saveControl', async (req) => {
+  const issueKey = req.context?.extension?.issue?.key;
+  const siteUrl = req.context?.siteUrl || null;
+  const timeZone = resolveTimeZoneFromRequest(req);
+  const { controlId, controlName } = req.payload || {};
+  const updatedBy = req.context?.accountId || 'user';
+  console.log(`[panel:saveControl] issueKey=${issueKey} controlId=${controlId || '(auto)'} name="${controlName || ''}"`);
+  await saveActionControl(issueKey, { controlId, controlName, updatedBy });
+  return buildPanelViewModel(issueKey, siteUrl, {}, {}, timeZone);
 });
 
 resolver.define('getEditPermission', req =>
@@ -137,7 +168,8 @@ async function updateEvidence(req, revoke) {
   }
 
   // The PUT already succeeded. A refresh failure must not invite a retry.
-  const refreshed = await buildPanelViewModel(issueKey, req.context?.siteUrl || null)
+  const timeZone = resolveTimeZoneFromRequest(req);
+  const refreshed = await buildPanelViewModel(issueKey, req.context?.siteUrl || null, {}, {}, timeZone)
     .catch(() => null);
   const data = refreshed?.status === 'ok' ? refreshed : null;
   if (revoke) {

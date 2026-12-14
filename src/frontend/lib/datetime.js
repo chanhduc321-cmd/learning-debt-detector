@@ -221,10 +221,7 @@ export function buildExecutionIso({ date, time, timeZone, nowMs = Date.now() }) 
     return { ok: false, field: 'executedDate', code: 'dateInvalid', message: V.dateInvalid };
   }
 
-  const trimmedTime = String(time || '').trim();
-  if (!trimmedTime) {
-    return { ok: false, field: 'executedTime', code: 'timeRequired', message: V.timeRequired };
-  }
+  const trimmedTime = String(time || '').trim() || '00:00';
   const parsedTime = parseTimeHHmm(trimmedTime);
   if (!parsedTime) {
     return { ok: false, field: 'executedTime', code: 'timeInvalid', message: V.timeInvalid };

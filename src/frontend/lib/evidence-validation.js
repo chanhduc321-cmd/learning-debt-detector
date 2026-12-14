@@ -29,7 +29,8 @@ export const EVIDENCE_FIELD_ORDER = [
 export function createEmptyEvidenceDraft(actionOption = null) {
   return {
     actionKey: actionOption?.value || '',
-    controlId: actionOption?.controlId || '',
+    expectedControlId: actionOption?.controlId || '',
+    controlId: '',
     url: '',
     runId: '',
     title: '',

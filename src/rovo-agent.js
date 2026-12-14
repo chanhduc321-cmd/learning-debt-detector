@@ -25,6 +25,31 @@ import {
 import { savedEvidenceStatus } from './rules/evidence-view.js';
 import { evaluateLearningStatus } from './rules/learning-rules.js';
 
+/**
+ * Redacts private Confluence page IDs, spaces, URLs, and error strings from any
+ * page record the viewer does not have permission to read (`BUG-26`).
+ */
+function sanitizePagesForRovo(pages = []) {
+  return (pages || []).map((page) => {
+    if (!page) return page;
+    if (page.status === 'insufficient_access') {
+      return {
+        status: 'insufficient_access',
+        title: 'Restricted Confluence page',
+        url: null,
+      };
+    }
+    if (page.status === 'read_error') {
+      return {
+        status: 'read_error',
+        title: 'Unavailable Confluence page',
+        url: null,
+      };
+    }
+    return page;
+  });
+}
+
 /** Rovo interprets the discussion. This action only retrieves its sources. */
 export async function reviewTicketDiscussion(payload) {
   const issueKey = String(payload?.issueKey ?? '').trim().toUpperCase();
@@ -71,6 +96,38 @@ export async function getLearningTimeline(payload) {
     pages,
   });
 
+  const isDegraded =
+    ruleEvaluation.status === 'Insufficient access' ||
+    ruleEvaluation.status === 'Incomplete data';
+
+  const rovoRuleEvaluation = isDegraded
+    ? {
+        ...ruleEvaluation,
+        challengedInfo: null,
+        controlCoverage: (ruleEvaluation.controlCoverage || []).map((c) => ({
+          actionKey: c.actionKey,
+          controlId: c.controlId,
+          verified: false,
+          individualRunPassed: Boolean(c.verified),
+          statusNote: `Individual run only; overall status is locked to ${ruleEvaluation.status}.`,
+        })),
+      }
+    : ruleEvaluation;
+
+  const authoritativeVerdict = {
+    status: ruleEvaluation.status,
+    wording: ruleEvaluation.wording,
+    isVerified: ruleEvaluation.status === 'Verified',
+    isChallenged: ruleEvaluation.status === 'Challenged',
+    postVerificationRecurrences: ruleEvaluation.challengedInfo?.recurrences || [],
+    mustNotOverrideStatus: true,
+    guidance: isDegraded
+      ? `Overall status is locked to "${ruleEvaluation.status}" by the Rule Engine because linked records are inaccessible or incomplete. Keep "${ruleEvaluation.status}" as the final verdict, NEVER report Verified or Challenged, and distinguish any visible PASS run from the overall status.`
+      : ruleEvaluation.status === 'Challenged'
+        ? 'Rule Engine determined Challenged. Cite ONLY ruleEvaluation.challengedInfo.recurrences as incidents that occurred after verification.'
+        : `Use "${ruleEvaluation.status}" verbatim as the overall status. Do NOT claim the class is Challenged or that incidents recurred after verification unless ruleEvaluation.status is "Challenged".`,
+  };
+
   console.log(
     `[getLearningTimeline] target=${target.key} status="${ruleEvaluation.status}" ` +
       `pages=${pages.length} elapsedMs=${Date.now() - startedAt}`,
@@ -90,13 +147,14 @@ export async function getLearningTimeline(payload) {
     },
     confirmationState: target.failureClass ? 'confirmed' : 'unconfirmed_awaiting_human',
     suggestedClasses,
-    ruleEvaluation,
+    authoritativeVerdict,
+    ruleEvaluation: rovoRuleEvaluation,
     // Use permission-checked Confluence records below for all page citations.
     // Only ruleEvaluation.acceptedEvidence is proof. Do not send revoked
     // records, audit reasons or unrelated history to the agent.
     relatedIssues: confirmedRelated.map(({ remoteLinks, evidence, ...issue }) => issue),
     candidateIssues,
-    confluencePages: pages,
+    confluencePages: sanitizePagesForRovo(pages),
   };
 }
 
@@ -168,7 +226,7 @@ export async function suggestRunbookUpdate(payload) {
       isStaleComparedToPostmortem: staleRunbooks.some((s) => s.pageId === r.pageId),
       excerpt: r.excerpt,
     })),
-    insufficientAccessPages: blockedPages,
+    insufficientAccessPages: sanitizePagesForRovo(blockedPages),
     disclaimer:
       'Proposed control only: drafting or updating a runbook does NOT mark the control as Verified. Verification still requires passing evidence for the specific control.',
   };
