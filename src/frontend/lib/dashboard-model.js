@@ -38,17 +38,68 @@ function fallbackNextStep(cls) {
   return map[cls.status] || 'reviewIncidents';
 }
 
-function normalizeActionItems(cls) {
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function resolveActionDue(rawAction, { restricted, todayDate, nextStep }) {
+  if (restricted || rawAction?.dueStatus === 'restricted' || rawAction?.dueAvailable === false) {
+    return { dueDate: null, dueStatus: 'restricted', overdueSince: null };
+  }
+  const explicitStatus = rawAction?.dueStatus;
+  const candidateDate = rawAction?.dueDate || rawAction?.due || rawAction?.overdueSince || null;
+  const validDate = typeof candidateDate === 'string' && ISO_DATE_RE.test(candidateDate) ? candidateDate : null;
+  const covered = nextStep === 'viewEvidence';
+
+  if (explicitStatus && ['overdue', 'due_today', 'upcoming', 'none'].includes(explicitStatus)) {
+    const overdue = explicitStatus === 'overdue' ? (rawAction.overdueSince || validDate) : null;
+    return {
+      dueDate: explicitStatus === 'none' ? null : validDate,
+      dueStatus: explicitStatus,
+      overdueSince: overdue,
+    };
+  }
+  if (!validDate) {
+    return { dueDate: null, dueStatus: 'none', overdueSince: null };
+  }
+  if (typeof rawAction?.overdueSince === 'string' && ISO_DATE_RE.test(rawAction.overdueSince)) {
+    return {
+      dueDate: rawAction.overdueSince,
+      dueStatus: 'overdue',
+      overdueSince: rawAction.overdueSince,
+    };
+  }
+  if (!covered && todayDate && validDate < todayDate) {
+    return { dueDate: validDate, dueStatus: 'overdue', overdueSince: validDate };
+  }
+  if (!covered && todayDate && validDate === todayDate) {
+    return { dueDate: validDate, dueStatus: 'due_today', overdueSince: null };
+  }
+  return { dueDate: validDate, dueStatus: 'upcoming', overdueSince: null };
+}
+
+function normalizeActionItems(cls, todayDate) {
+  const restricted =
+    cls.status === 'Insufficient access' || cls.status === 'Incomplete data';
   if (Array.isArray(cls.actions) && cls.actions.length > 0) {
-    return cls.actions.map((a) => ({
-      key: a.key,
-      url: /^https?:\/\//i.test(a.url) ? a.url : null,
-      summary: a.summary || a.key,
-      nextStep: a.nextStep || fallbackNextStep(cls),
-      overdueSince: a.overdueSince || null,
-    }));
+    return cls.actions.map((a) => {
+      const nextStep = a.nextStep || fallbackNextStep(cls);
+      const due = resolveActionDue(a, { restricted, todayDate, nextStep });
+      return {
+        key: a.key,
+        url: /^https?:\/\//i.test(a.url) ? a.url : null,
+        summary: a.summary || a.key,
+        nextStep,
+        overdueSince: due.overdueSince,
+        dueDate: due.dueDate,
+        dueStatus: due.dueStatus,
+      };
+    });
   }
   if (cls.targetActionKey) {
+    const nextStep = fallbackNextStep(cls);
+    const due = resolveActionDue(
+      { dueDate: cls.dueDate, dueStatus: cls.dueStatus, overdueSince: cls.overdueSince },
+      { restricted, todayDate, nextStep },
+    );
     return [
       {
         key: cls.targetActionKey,
@@ -56,8 +107,10 @@ function normalizeActionItems(cls) {
         summary: cls.expectedControlId
           ? `Control: ${cls.expectedControlId}`
           : cls.targetActionKey,
-        nextStep: fallbackNextStep(cls),
-        overdueSince: cls.overdueSince || null,
+        nextStep,
+        overdueSince: due.overdueSince,
+        dueDate: due.dueDate,
+        dueStatus: due.dueStatus,
       },
     ];
   }
@@ -74,17 +127,63 @@ export function rankDashboardClasses(classes = [], { todayDate = null } = {}) {
   const normalized = (classes || []).map((cls) => {
     const restricted =
       cls.status === 'Insufficient access' || cls.status === 'Incomplete data';
-    const actions = normalizeActionItems(cls);
+    const actions = normalizeActionItems(cls, todayDate);
 
     let overdueSince = cls.overdueSince || null;
     if (!overdueSince && !restricted && todayDate) {
       const dates = actions
         .map((a) => a.overdueSince)
-        .filter((d) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) && d < todayDate)
+        .filter((d) => typeof d === 'string' && ISO_DATE_RE.test(d) && d < todayDate)
         .sort();
       overdueSince = dates[0] || null;
     }
     if (restricted) overdueSince = null;
+
+    let dueDate = null;
+    let dueStatus = 'none';
+    if (restricted || cls.dueStatus === 'restricted') {
+      dueStatus = 'restricted';
+    } else if (
+      cls.dueStatus &&
+      ['overdue', 'due_today', 'upcoming', 'none', 'not_applicable'].includes(cls.dueStatus)
+    ) {
+      dueStatus = overdueSince ? 'overdue' : cls.dueStatus;
+      dueDate = overdueSince || (dueStatus === 'none' || dueStatus === 'not_applicable' ? null : cls.dueDate || null);
+    } else if (actions.length === 0) {
+      dueStatus = 'not_applicable';
+    } else if (overdueSince) {
+      dueDate = overdueSince;
+      dueStatus = 'overdue';
+    } else {
+      const pendingActions = actions.filter((a) => a.nextStep !== 'viewEvidence');
+      const dueTodayAct = pendingActions.find((a) => a.dueStatus === 'due_today');
+      if (dueTodayAct) {
+        dueDate = dueTodayAct.dueDate;
+        dueStatus = 'due_today';
+      } else {
+        const pendingUpcoming = pendingActions
+          .filter((a) => a.dueStatus === 'upcoming' && a.dueDate)
+          .map((a) => a.dueDate)
+          .sort();
+        if (pendingUpcoming.length > 0) {
+          dueDate = pendingUpcoming[0];
+          dueStatus = 'upcoming';
+        } else if (pendingActions.some((a) => a.dueStatus === 'restricted')) {
+          dueStatus = 'restricted';
+        } else {
+          const anyUpcoming = actions
+            .filter((a) => a.dueStatus === 'upcoming' && a.dueDate)
+            .map((a) => a.dueDate)
+            .sort();
+          if (anyUpcoming.length > 0) {
+            dueDate = anyUpcoming[0];
+            dueStatus = 'upcoming';
+          } else if (actions.some((a) => a.dueStatus === 'restricted')) {
+            dueStatus = 'restricted';
+          }
+        }
+      }
+    }
 
     const nextStepKey = fallbackNextStep(cls);
     const hasMissingEvidenceAction =
@@ -126,6 +225,55 @@ export function rankDashboardClasses(classes = [], { todayDate = null } = {}) {
 
     const validUrl = /^https?:\/\//i.test(primaryIssueUrl) ? primaryIssueUrl : null;
 
+    let dueActionKey = null;
+    let dueActionUrl = null;
+    if (dueStatus !== 'not_applicable' && actions.length > 0) {
+      const explicitAction = cls.dueActionKey
+        ? actions.find((a) => a.key === cls.dueActionKey)
+        : null;
+      let pickedAction = explicitAction;
+      if (!pickedAction && !cls.dueActionKey) {
+        const pendingActs = actions.filter((a) => a.nextStep !== 'viewEvidence');
+        if (dueStatus === 'overdue' && overdueSince) {
+          pickedAction =
+            [...actions]
+              .filter((a) => a.overdueSince === overdueSince || a.dueDate === overdueSince)
+              .sort((a, b) => a.key.localeCompare(b.key))[0] || null;
+        } else if (dueStatus === 'due_today') {
+          pickedAction =
+            [...pendingActs]
+              .filter((a) => a.dueStatus === 'due_today')
+              .sort((a, b) => a.key.localeCompare(b.key))[0] || null;
+        } else if (dueStatus === 'upcoming') {
+          pickedAction =
+            [...pendingActs]
+              .filter((a) => a.dueStatus === 'upcoming' && a.dueDate)
+              .sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.key.localeCompare(b.key))[0] ||
+            [...actions]
+              .filter((a) => a.dueStatus === 'upcoming' && a.dueDate)
+              .sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.key.localeCompare(b.key))[0] ||
+            null;
+        }
+        if (!pickedAction) {
+          pickedAction =
+            actions.find((a) => a.key === cls.targetActionKey) ||
+            pendingActs[0] ||
+            actions[0] ||
+            null;
+        }
+      }
+      dueActionKey = cls.dueActionKey || pickedAction?.key || null;
+      const rawActionUrl = cls.dueActionUrl || pickedAction?.url || (dueActionKey === cls.targetActionKey ? cls.targetActionUrl : null);
+      dueActionUrl = /^https?:\/\//i.test(rawActionUrl) ? rawActionUrl : null;
+    }
+
+    const hasZeroIncidents = (cls.counts?.incidents ?? null) === 0;
+    const resolvedIncidentKey = hasZeroIncidents ? null : cls.latestIncidentKey || null;
+    const resolvedIncidentUrl =
+      resolvedIncidentKey && /^https?:\/\//i.test(cls.latestIncidentUrl)
+        ? cls.latestIncidentUrl
+        : null;
+
     return {
       ...cls,
       actions,
@@ -133,6 +281,12 @@ export function rankDashboardClasses(classes = [], { todayDate = null } = {}) {
       nextStepLabel:
         EN.dashboard.nextStepLabels[nextStepKey] || EN.dashboard.nextStepLabels.reviewIncidents,
       overdueSince,
+      dueDate,
+      dueStatus,
+      dueActionKey,
+      dueActionUrl,
+      latestIncidentKey: resolvedIncidentKey,
+      latestIncidentUrl: resolvedIncidentUrl,
       restricted,
       rank,
       needsAttention,

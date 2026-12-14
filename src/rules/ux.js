@@ -43,14 +43,81 @@ export function queueRow(issues, evaluation, today) {
     const step = restricted ? nextStep(evaluation)
       : i.statusCategory !== 'done' || !i.controlId ? 'reviewActions'
       : covered ? 'viewEvidence' : 'addEvidence';
+    const hasDue = typeof i.due === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(i.due);
+    const dueUnavailable = restricted || i.dueAvailable === false;
+    const isOverdue = !dueUnavailable && !covered && hasDue && Boolean(today) && i.due < today;
+    const isDueToday = !dueUnavailable && !covered && hasDue && Boolean(today) && i.due === today;
+    const dueDate = dueUnavailable ? null : hasDue ? i.due : null;
+    const dueStatus = dueUnavailable
+      ? 'restricted'
+      : !hasDue
+        ? 'none'
+        : isOverdue
+          ? 'overdue'
+          : isDueToday
+            ? 'due_today'
+            : 'upcoming';
     return { key: i.key, url: i.url, summary: i.summary, nextStep: step,
-      overdueSince: !restricted && !covered && /^\d{4}-\d{2}-\d{2}$/.test(i.due) && i.due < today ? i.due : null };
+      overdueSince: isOverdue ? i.due : null, dueDate, dueStatus };
   });
   const oldest = actions.map(a => a.overdueSince).filter(Boolean).sort()[0] || null;
+  const pendingActions = actions.filter(a => a.nextStep !== 'viewEvidence');
+  let dueDate = null;
+  let dueStatus = 'none';
+  let dueAction = null;
+  if (restricted) {
+    dueStatus = 'restricted';
+    dueAction = actions.find(a => a.key === evaluation.targetActionKey) || actions[0] || null;
+  } else if (actions.length === 0) {
+    dueStatus = 'not_applicable';
+  } else if (oldest) {
+    dueDate = oldest;
+    dueStatus = 'overdue';
+    dueAction = [...actions]
+      .filter(a => a.overdueSince === oldest)
+      .sort((a, b) => a.key.localeCompare(b.key))[0] || null;
+  } else {
+    const dueTodayAction = [...pendingActions]
+      .filter(a => a.dueStatus === 'due_today')
+      .sort((a, b) => a.key.localeCompare(b.key))[0];
+    if (dueTodayAction) {
+      dueDate = dueTodayAction.dueDate;
+      dueStatus = 'due_today';
+      dueAction = dueTodayAction;
+    } else {
+      const pendingUpcoming = [...pendingActions]
+        .filter(a => a.dueStatus === 'upcoming' && a.dueDate)
+        .sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.key.localeCompare(b.key));
+      if (pendingUpcoming.length > 0) {
+        dueDate = pendingUpcoming[0].dueDate;
+        dueStatus = 'upcoming';
+        dueAction = pendingUpcoming[0];
+      } else if (pendingActions.some(a => a.dueStatus === 'restricted')) {
+        dueStatus = 'restricted';
+        dueAction = pendingActions.find(a => a.dueStatus === 'restricted') || null;
+      } else {
+        const anyUpcoming = [...actions]
+          .filter(a => a.dueStatus === 'upcoming' && a.dueDate)
+          .sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.key.localeCompare(b.key));
+        if (anyUpcoming.length > 0) {
+          dueDate = anyUpcoming[0].dueDate;
+          dueStatus = 'upcoming';
+          dueAction = anyUpcoming[0];
+        } else if (actions.some(a => a.dueStatus === 'restricted')) {
+          dueStatus = 'restricted';
+          dueAction = actions.find(a => a.dueStatus === 'restricted') || null;
+        } else {
+          dueAction = actions.find(a => a.key === evaluation.targetActionKey) || pendingActions[0] || actions[0] || null;
+        }
+      }
+    }
+  }
   const missing = actions.some(a => a.nextStep === 'addEvidence');
   const rank = evaluation.status === 'Challenged' ? 0 : oldest ? 1 : missing ? 2 : 3;
   const severity = priorities.find(p => issues.some(i => i.priority === p)) || null;
-  return { actions, severity, rank, overdueSince: oldest, nextStep: nextStep(evaluation),
+  return { actions, severity, rank, overdueSince: oldest, dueDate, dueStatus,
+    dueActionKey: dueAction?.key || null, dueActionUrl: dueAction?.url || null,
+    nextStep: nextStep(evaluation),
     needsAttention: rank < 3 || !['Observing', 'Verified'].includes(evaluation.status) ||
       actions.some(a => a.nextStep === 'reviewActions') };
 }

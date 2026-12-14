@@ -45,6 +45,7 @@ export default function RevokeEvidenceModal({
   isOpen,
   classId,
   record = null,
+  timeZone = null,
   onClose,
   onRevoked,
 }) {
@@ -117,6 +118,7 @@ export default function RevokeEvidenceModal({
         classId,
         evidenceId: record.evidenceId,
         reason: check.reason,
+        ...(timeZone ? { timeZone } : {}),
       });
 
       if (!res?.accepted) {

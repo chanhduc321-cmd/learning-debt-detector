@@ -14,9 +14,23 @@
  * -----------------------------------------------------------------------------
  */
 
+import { formatDisplayDate } from '../../rules/learning-rules.js';
 import { EN } from '../i18n/en.js';
 import { formatTimestampInZone } from './datetime.js';
 import { getStatusVisuals } from './status-visuals.js';
+
+function localizeUtcTimestampsInText(text, timeZone) {
+  if (!text || !timeZone) return text;
+  return String(text)
+    .replace(
+      /\b(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}) \(UTC\)/g,
+      (full, date, hm) => formatDisplayDate(`${date}T${hm}:00Z`, timeZone) || full,
+    )
+    .replace(
+      /\b(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})\b(?! \()/g,
+      (full, date, hms) => formatDisplayDate(`${date}T${hms}Z`, timeZone) || full,
+    );
+}
 
 function cleanStr(val) {
   return typeof val === 'string' && val.trim() ? val.trim() : null;
@@ -138,7 +152,65 @@ function normalizeAuditHistory(panelData, timeZone) {
     });
 }
 
-function normalizeTimeline(timeline = []) {
+function shortCalendarDate(dateDisplay) {
+  const m = /^(\d{4}-\d{2}-\d{2})/.exec(String(dateDisplay || '').trim());
+  return m ? m[1] : null;
+}
+
+/**
+ * Collapses consecutive non-current incident runs (length >= 2) into expandable
+ * summary rows while always keeping current-issue incidents, postmortems,
+ * corrective actions, runbooks, evidence, and restricted placeholders visible (`UX-11B`, `UX-11C`).
+ */
+export function groupTimelineEvents(items = []) {
+  const entries = [];
+  let incidentRun = [];
+
+  const flushRun = () => {
+    if (incidentRun.length === 0) return;
+    if (incidentRun.length === 1) {
+      entries.push({ type: 'item', key: incidentRun[0].key, item: incidentRun[0] });
+    } else {
+      const startDate = shortCalendarDate(incidentRun[0].date);
+      const endDate = shortCalendarDate(incidentRun[incidentRun.length - 1].date);
+      const dateRangeLabel =
+        startDate && endDate
+          ? startDate === endDate
+            ? startDate
+            : `${startDate} – ${endDate}`
+          : '';
+      entries.push({
+        type: 'incident-group',
+        key: `inc-group-${incidentRun[0].key}`,
+        count: incidentRun.length,
+        startDate,
+        endDate,
+        dateRangeLabel,
+        items: incidentRun,
+      });
+    }
+    incidentRun = [];
+  };
+
+  for (const item of items || []) {
+    if (!item) continue;
+    const canGroup = item.kind === 'incident' && !item.isCurrentIssue && !item.isRestricted;
+    if (canGroup) {
+      incidentRun.push(item);
+    } else {
+      flushRun();
+      entries.push({ type: 'item', key: item.key, item });
+    }
+  }
+  flushRun();
+  return entries;
+}
+
+function normalizeTimeline(
+  timeline = [],
+  timeZone = null,
+  { currentIssueKey = null, confirmedClassName = null } = {},
+) {
   return (timeline || []).map((item, idx) => {
     const restricted =
       item.kind === 'insufficient_access' ||
@@ -161,6 +233,8 @@ function normalizeTimeline(timeline = []) {
         statusAppearance: 'default',
         note: item.note || EN.panel.restrictedRecordNote,
         isRestricted: true,
+        isCurrentIssue: false,
+        relationTag: null,
         rawKey: null,
         iconGlyph: 'lock-locked',
         iconColor: 'color.icon.subtle',
@@ -197,22 +271,40 @@ function normalizeTimeline(timeline = []) {
       iconColor = 'color.icon.danger';
     }
 
+    const formattedDate =
+      item.timestamp && String(item.timestamp).includes('T') && timeZone
+        ? formatDisplayDate(item.timestamp, timeZone)
+        : localizeUtcTimestampsInText(item.date || '—', timeZone);
+
+    const rawKey =
+      item.kind === 'incident' || item.kind === 'corrective-action'
+        ? cleanStr(item.keyOrId)
+        : null;
+    const isCurrentIssue = Boolean(currentIssueKey && rawKey === currentIssueKey);
+    const relationTag =
+      item.kind === 'evidence'
+        ? EN.panel.relationActionEvidence
+        : item.kind === 'postmortem' || item.kind === 'runbook' || item.kind === 'unknown'
+          ? EN.panel.relationLinkedDoc
+          : confirmedClassName
+            ? EN.panel.relationConfirmedInClass
+            : EN.panel.relationCurrentTicket;
+
     return {
       key: `${item.keyOrId || 'item'}-${idx}`,
-      date: item.date || '—',
+      date: formattedDate,
       kind: item.kind,
       badgeLabel: badge.label,
       badgeAppearance: badge.appearance,
       title: showKeyPrefix ? `${item.keyOrId}: ${item.title}` : item.title,
       url: isHttpUrl(item.url) ? item.url.trim() : null,
-      statusLabel: item.statusLabel || '',
+      statusLabel: localizeUtcTimestampsInText(item.statusLabel || '', timeZone),
       statusAppearance: item.statusLabel === 'PASS' ? 'success' : 'default',
       note: item.note || '',
       isRestricted: false,
-      rawKey:
-        item.kind === 'incident' || item.kind === 'corrective-action'
-          ? cleanStr(item.keyOrId)
-          : null,
+      isCurrentIssue,
+      relationTag,
+      rawKey,
       iconGlyph,
       iconColor,
     };
@@ -299,8 +391,26 @@ export function derivePanelViewModel(panelData, { timeZone = null } = {}) {
   const actions = panelData.evidenceActions || [];
   const primaryAction = actions[0] || null;
   const counts = evaluation.counts || {};
+  const confirmedClassName =
+    panelData.confirmationState === 'confirmed' ? cleanStr(issue.failureClass?.name) : null;
   const auditHistory = normalizeAuditHistory(panelData, timeZone);
-  const timeline = normalizeTimeline(panelData.timeline);
+  const timeline = normalizeTimeline(panelData.timeline, timeZone, {
+    currentIssueKey: cleanStr(issue.key),
+    confirmedClassName,
+  });
+  const timelineContext = confirmedClassName
+    ? {
+        confirmed: true,
+        className: confirmedClassName,
+        components: Array.isArray(issue.components) ? issue.components : [],
+        explanation: EN.panel.timelineContextConfirmed(confirmedClassName),
+      }
+    : {
+        confirmed: false,
+        className: null,
+        components: Array.isArray(issue.components) ? issue.components : [],
+        explanation: EN.panel.timelineContextUnconfirmed,
+      };
   const activeEvidenceCount = auditHistory.filter((h) => !h.revocation).length;
 
   let nextStepBody = scenarioCopy.nextStepBody;
@@ -378,29 +488,36 @@ export function derivePanelViewModel(panelData, { timeZone = null } = {}) {
   const learningProgressItems = (() => {
     if (statusName === 'Verified') {
       return [
-        { id: 'identified', label: 'Identified', percentageComplete: 100, status: 'visited' },
-        { id: 'applied', label: 'Applied', percentageComplete: 100, status: 'visited' },
-        { id: 'verified', label: 'Verified', percentageComplete: 100, status: 'visited' },
+        { id: 'identified', label: 'Identified', percentageComplete: 100, status: 'visited', iconGlyph: 'status-success', iconColor: 'color.icon.success', labelColor: 'color.text' },
+        { id: 'applied', label: 'Applied', percentageComplete: 100, status: 'visited', iconGlyph: 'status-success', iconColor: 'color.icon.success', labelColor: 'color.text' },
+        { id: 'verified', label: 'Verified', percentageComplete: 100, status: 'visited', iconGlyph: 'status-success', iconColor: 'color.icon.success', labelColor: 'color.text.success' },
       ];
     }
-    if (statusName === 'Applied' || statusName === 'Challenged') {
+    if (statusName === 'Challenged') {
       return [
-        { id: 'identified', label: 'Identified', percentageComplete: 100, status: 'visited' },
-        { id: 'applied', label: 'Applied', percentageComplete: 100, status: 'visited' },
-        { id: 'verified', label: 'Verified', percentageComplete: 0, status: 'current' },
+        { id: 'identified', label: 'Identified', percentageComplete: 100, status: 'visited', iconGlyph: 'status-success', iconColor: 'color.icon.success', labelColor: 'color.text' },
+        { id: 'applied', label: 'Applied', percentageComplete: 100, status: 'visited', iconGlyph: 'status-success', iconColor: 'color.icon.success', labelColor: 'color.text' },
+        { id: 'verified', label: 'Verified', percentageComplete: 0, status: 'current', iconGlyph: 'status-error', iconColor: 'color.icon.danger', labelColor: 'color.text.danger' },
+      ];
+    }
+    if (statusName === 'Applied') {
+      return [
+        { id: 'identified', label: 'Identified', percentageComplete: 100, status: 'visited', iconGlyph: 'status-success', iconColor: 'color.icon.success', labelColor: 'color.text' },
+        { id: 'applied', label: 'Applied', percentageComplete: 100, status: 'visited', iconGlyph: 'status-success', iconColor: 'color.icon.success', labelColor: 'color.text' },
+        { id: 'verified', label: 'Verified', percentageComplete: 0, status: 'current', iconGlyph: 'clock', iconColor: 'color.icon.warning', labelColor: 'color.text.warning' },
       ];
     }
     if (statusName === 'Identified') {
       return [
-        { id: 'identified', label: 'Identified', percentageComplete: 100, status: 'visited' },
-        { id: 'applied', label: 'Applied', percentageComplete: 0, status: 'current' },
-        { id: 'verified', label: 'Verified', percentageComplete: 0, status: 'unvisited' },
+        { id: 'identified', label: 'Identified', percentageComplete: 100, status: 'visited', iconGlyph: 'status-success', iconColor: 'color.icon.success', labelColor: 'color.text' },
+        { id: 'applied', label: 'Applied', percentageComplete: 0, status: 'current', iconGlyph: 'clock', iconColor: 'color.icon.warning', labelColor: 'color.text.warning' },
+        { id: 'verified', label: 'Verified', percentageComplete: 0, status: 'unvisited', iconGlyph: 'clock', iconColor: 'color.icon.subtle', labelColor: 'color.text.subtlest' },
       ];
     }
     return [
-      { id: 'identified', label: 'Identified', percentageComplete: 0, status: 'current' },
-      { id: 'applied', label: 'Applied', percentageComplete: 0, status: 'unvisited' },
-      { id: 'verified', label: 'Verified', percentageComplete: 0, status: 'unvisited' },
+      { id: 'identified', label: 'Identified', percentageComplete: 0, status: 'current', iconGlyph: 'clock', iconColor: 'color.icon.warning', labelColor: 'color.text.warning' },
+      { id: 'applied', label: 'Applied', percentageComplete: 0, status: 'unvisited', iconGlyph: 'clock', iconColor: 'color.icon.subtle', labelColor: 'color.text.subtlest' },
+      { id: 'verified', label: 'Verified', percentageComplete: 0, status: 'unvisited', iconGlyph: 'clock', iconColor: 'color.icon.subtle', labelColor: 'color.text.subtlest' },
     ];
   })();
 
@@ -459,6 +576,20 @@ export function derivePanelViewModel(panelData, { timeZone = null } = {}) {
       : []),
   ];
 
+  const localizedChallengedInfo = evaluation.challengedInfo
+    ? {
+        ...evaluation.challengedInfo,
+        latestVerifiedAt: localizeUtcTimestampsInText(
+          evaluation.challengedInfo.latestVerifiedAt,
+          timeZone,
+        ),
+        recurrences: (evaluation.challengedInfo.recurrences || []).map((r) => ({
+          ...r,
+          occurredAt: localizeUtcTimestampsInText(r.occurredAt, timeZone),
+        })),
+      }
+    : null;
+
   return {
     ready: true,
     nextStepKey,
@@ -469,11 +600,11 @@ export function derivePanelViewModel(panelData, { timeZone = null } = {}) {
     lozengeAppearance: visuals.lozengeAppearance,
     showPrinciplePill: statusName !== 'Verified',
     sourceBadge,
-    headline,
-    supportingReasons,
+    headline: localizeUtcTimestampsInText(headline, timeZone),
+    supportingReasons: supportingReasons.map((r) => localizeUtcTimestampsInText(r, timeZone)),
     isDegraded,
     actionClosureWarning: evaluation.actionClosureWarning || null,
-    challengedInfo: evaluation.challengedInfo || null,
+    challengedInfo: localizedChallengedInfo,
     learningProgress: {
       visible: showLearningProgress,
       items: learningProgressItems,
@@ -508,6 +639,7 @@ export function derivePanelViewModel(panelData, { timeZone = null } = {}) {
     auditHistory,
     activeEvidenceCount,
     timeline,
+    timelineContext,
     evidenceActions: actions,
     canOpenEvidenceModal:
       actions.length > 0 &&

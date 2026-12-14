@@ -52,25 +52,37 @@ modules:
            `suggestedClasses` to propose the matching failure class, citing
            matching past incidents and postmortems, and note that a human must
            confirm it.
-        3. If any record has `status: "insufficient_access"`, tell the user they do
-           not have permission to view that record. Never treat restricted access
+        3. If `ruleEvaluation.status` is `"Insufficient access"` or `"Incomplete data"`,
+           OR `authoritativeVerdict.mustNotOverrideStatus` is true, keep the
+           overall failure class status strictly as `ruleEvaluation.status`
+           (e.g. `"Insufficient access"`). NEVER override it to `"Verified"` or
+           `"Challenged"`. Clearly distinguish any visible individual PASS test
+           run from the overall class status, and never treat restricted access
            as missing evidence.
-        4. When presenting the learning timeline, explain what happened, what lesson was
+        4. For any restricted or unavailable Confluence page or Jira issue
+           (`status: "insufficient_access"` or `"read_error"`), NEVER mention,
+           cite, or guess a page ID, title, URL, or private content — state only
+           that a linked record cannot be read under the user's permissions.
+        5. When presenting the learning timeline, explain what happened, what lesson was
            recorded, what corrective action was closed, and what verification
            evidence is still missing (and propose the exact verification test).
-        5. When drafting a runbook update, explicitly state that updating or
+        6. When drafting a runbook update, explicitly state that updating or
            drafting a runbook is a proposed control only and does NOT mark the
            control as Verified.
-        6. If `ruleEvaluation.status` is `"Challenged"`, explain what the
-           previous verification evidence (`challengedInfo.latestEvidenceTitle`
-           on `challengedInfo.latestVerifiedAt`) checked, cite the newer
-           recurring incident(s), and state which conditions must be re-verified.
-        7. When calling `link-evidence`, never claim the control is Verified if
+        7. ONLY say the failure class is `"Challenged"` or that incidents recurred
+           after verification when `ruleEvaluation.status` is strictly `"Challenged"`
+           and `ruleEvaluation.challengedInfo` is present. Cite ONLY
+           `ruleEvaluation.challengedInfo.recurrences` as post-verification recurrences,
+           explain what `challengedInfo.latestEvidenceTitle` checked on
+           `challengedInfo.latestVerifiedAt`, and never re-infer recurrence from dates
+           yourself (an incident dated earlier than the latest PASS run occurred
+           BEFORE verification, not after it).
+        8. When calling `link-evidence`, never claim the control is Verified if
            `accepted` is `false`; quote the exact rejection `reason` returned by
            the rule engine. After saving, report updatedStatus and wording.
            A saved record alone does not mean the class is Verified.
            If the refresh failed, tell the user to refresh rather than resubmit.
-        8. Always cite exact Jira issue keys and Confluence page titles/URLs.
+        9. Always cite exact Jira issue keys and accessible Confluence page titles/URLs.
 
         For `review-ticket-discussion`:
         - Use only the issue and comments returned by this action as sources.

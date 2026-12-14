@@ -57,6 +57,26 @@ export const timelineRowStyle = xcss({
   paddingBlock: 'space.075',
 });
 
+export const currentTimelineRowStyle = xcss({
+  width: '100%',
+  backgroundColor: 'color.background.information',
+  borderColor: 'color.border.information',
+  borderStyle: 'solid',
+  borderWidth: 'border.width',
+  borderRadius: 'border.radius.100',
+  padding: 'space.100',
+});
+
+export const incidentGroupRowStyle = xcss({
+  width: '100%',
+  backgroundColor: 'elevation.surface.sunken',
+  borderColor: 'color.border',
+  borderStyle: 'solid',
+  borderWidth: 'border.width',
+  borderRadius: 'border.radius.100',
+  padding: 'space.100',
+});
+
 export const disclosureRowStyle = xcss({
   width: '100%',
   borderTopColor: 'color.border',
@@ -244,3 +264,49 @@ export const auditEntryRevokedStyle = xcss({
   borderRadius: 'border.radius.100',
   padding: 'space.150',
 });
+
+export const statusPillStyles = {
+  danger: xcss({
+    backgroundColor: 'color.background.danger',
+    borderRadius: 'border.radius.100',
+    paddingBlock: 'space.025',
+    paddingInline: 'space.075',
+    maxWidth: '100%',
+  }),
+  warning: xcss({
+    backgroundColor: 'color.background.warning',
+    borderRadius: 'border.radius.100',
+    paddingBlock: 'space.025',
+    paddingInline: 'space.075',
+    maxWidth: '100%',
+  }),
+  success: xcss({
+    backgroundColor: 'color.background.success',
+    borderRadius: 'border.radius.100',
+    paddingBlock: 'space.025',
+    paddingInline: 'space.075',
+    maxWidth: '100%',
+  }),
+  information: xcss({
+    backgroundColor: 'color.background.information',
+    borderRadius: 'border.radius.100',
+    paddingBlock: 'space.025',
+    paddingInline: 'space.075',
+    maxWidth: '100%',
+  }),
+  neutral: xcss({
+    backgroundColor: 'color.background.neutral.subtle',
+    borderRadius: 'border.radius.100',
+    paddingBlock: 'space.025',
+    paddingInline: 'space.075',
+    maxWidth: '100%',
+  }),
+};
+
+export const statusPillTextColors = {
+  danger: 'color.text.danger',
+  warning: 'color.text.warning',
+  success: 'color.text.success',
+  information: 'color.text.information',
+  neutral: 'color.text.subtle',
+};

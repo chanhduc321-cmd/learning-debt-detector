@@ -315,6 +315,7 @@ const FORGE_REACT_MOCK = `
   export const Tooltip = ({ content, children }) =>
     React.createElement('ui-Tooltip', { content }, children);
   export const User = ({ accountId }) => React.createElement('ui-User', { accountId }, accountId);
+  export const UserPicker = make('UserPicker');
   export const EmptyState = ({ header, description, primaryAction, secondaryAction }) =>
     React.createElement('ui-EmptyState', { header, description }, header, description, primaryAction, secondaryAction);
   export const DynamicTable = ({ head, rows = [], emptyView }) =>
@@ -826,8 +827,9 @@ test('Round-2 regression interactions: P1-04 Repro B (read_error -> stale), P1-0
     findAll(lateTzRenderer.toJSON(), (n) => n.type === 'ui-Textfield' && n.props.id === 'ev-title')[0].props.onChange({ target: { value: 'TZ check' } });
     findAll(lateTzRenderer.toJSON(), (n) => n.type === 'ui-DatePicker')[0].props.onChange('2026-01-01');
     findAll(lateTzRenderer.toJSON(), (n) => n.type === 'ui-Textfield' && n.props.id === 'ev-time')[0].props.onChange({ target: { value: '10:00' } });
+    findAll(lateTzRenderer.toJSON(), (n) => n.type === 'ui-Select' && n.props.id === 'ev-control')[0].props.onChange({ value: 'retry' });
     findAll(lateTzRenderer.toJSON(), (n) => n.type === 'ui-RadioGroup')[0].props.onChange({ target: { value: 'PASS' } });
-    findAll(lateTzRenderer.toJSON(), (n) => n.type === 'ui-Textfield' && n.props.id === 'ev-reviewer')[0].props.onChange({ target: { value: 'Lead' } });
+    findAll(lateTzRenderer.toJSON(), (n) => n.type === 'ui-UserPicker' && n.props.name === 'ev-reviewer')[0].props.onChange({ id: 'acct-lead', name: 'Lead' });
     await flush();
   });
   const previewBeforeLateJira = collectText(lateTzRenderer.toJSON()).match(/Will submit as ISO 8601: (\S+)/)?.[1];
@@ -1001,13 +1003,16 @@ test('UI-UX-POLISH regression: ProgressTracker, horizontal metrics, semantic ico
   assert.ok(initialText.includes('Learning progress'), 'Should render Learning progress section');
   assert.ok(initialText.includes('Awaiting verification evidence'), 'Should render pending verification row');
 
-  // Verify native ProgressTracker steps
-  const steps = renderer.root.findAllByType('ui-ProgressStep');
-  assert.equal(steps.length, 3);
-  assert.deepEqual(
-    steps.map((s) => s.props.status),
-    ['visited', 'visited', 'current'],
-  );
+  // Verify native icon stepper stages under Learning progress (BUG-19)
+  assert.ok(initialText.includes('Identified'), 'Should render Identified stage');
+  assert.ok(initialText.includes('Applied'), 'Should render Applied stage');
+  assert.ok(initialText.includes('Verified'), 'Should render Verified stage');
+  const stepIcons = renderer.root
+    .findAllByType('ui-Icon')
+    .map((icon) => icon.props.glyph);
+  assert.ok(stepIcons.includes('status-success'), 'Should render completed stage icon');
+  assert.ok(stepIcons.includes('clock'), 'Should render pending Verified stage icon');
+  assert.ok(stepIcons.includes('chevron-right'), 'Should render stage separator icon');
 
   // Verify timeline collapses 5 events -> latest 3 visible + "Show 2 earlier events"
   assert.ok(initialText.includes('Show 2 earlier events'), 'Should collapse 2 earlier events');
@@ -1125,4 +1130,379 @@ test('Reopening a ticket previews counts only, then replaces them with a live re
   assert.deepEqual(requests, [{ bypassCache: false }, { bypassCache: true }]);
   assert.match(collectText(second.toJSON()), /Applied/);
   second.unmount();
+});
+
+test('BUG-20, BUG-21, BUG-22, BUG-24 UI regressions: Action closure banner, non-truncated Challenged label, control config/selector, and due states', async () => {
+  // 1. BUG-21: Action closure check visible when Done corrective action lacks evidence, hidden when Verified or Open
+  const actionDoneUnverified = {
+    status: 'ok',
+    issue: { key: 'INC-11', url: 'https://demo.invalid/browse/INC-11', kind: 'corrective-action', statusCategory: 'done', components: ['catalog-cache'], failureClass: { classId: 'cache', name: 'Corrupted cache' }, controlId: 'cache-warmup-schema-validation' },
+    confirmationState: 'confirmed',
+    nextStep: 'addEvidence',
+    evidenceActions: [{ value: 'INC-11', label: 'INC-11 · Add schema validation', controlId: 'cache-warmup-schema-validation' }],
+    availableControls: [{ controlId: 'cache-warmup-schema-validation', name: 'Cache warmup schema validation' }],
+    evidenceHistory: [],
+    ruleEvaluation: {
+      status: 'Applied',
+      wording: 'Applied · Not verified',
+      expectedControlId: 'cache-warmup-schema-validation',
+      targetActionKey: 'INC-11',
+      actionClosureWarning: {
+        badge: 'Done · Not verified',
+        message: 'This corrective action is marked Done, but no passing verification evidence is linked to its control yet.',
+      },
+      reasons: ['INC-11 (cache-warmup-schema-validation): Done without verification evidence'],
+      counts: { incidents: 0, doneActions: 1, postmortems: 1, runbooks: 0, requiredControls: 1, verifiedControls: 0 },
+    },
+    timeline: [],
+  };
+  const closureRenderer = await mountEntry('issue-panel.jsx', { invoke: async () => actionDoneUnverified });
+  const closureText = collectText(closureRenderer.toJSON());
+  assert.match(closureText, /Action closure check/);
+  assert.match(closureText, /Done · Not verified/);
+  assert.ok(findButton(closureRenderer.toJSON(), 'Add evidence'));
+  closureRenderer.unmount();
+
+  const verifiedAction = {
+    ...actionDoneUnverified,
+    nextStep: 'viewEvidence',
+    ruleEvaluation: {
+      ...actionDoneUnverified.ruleEvaluation,
+      status: 'Verified',
+      wording: 'Verified · with evidence link',
+      actionClosureWarning: null,
+      counts: { incidents: 0, doneActions: 1, postmortems: 1, runbooks: 0, requiredControls: 1, verifiedControls: 1 },
+    },
+  };
+  const verifiedRenderer = await mountEntry('issue-panel.jsx', { invoke: async () => verifiedAction });
+  assert.doesNotMatch(collectText(verifiedRenderer.toJSON()), /Action closure check/);
+  verifiedRenderer.unmount();
+
+  // 2. BUG-20 UI: Non-seed Done corrective action without Control: shows ControlConfigSection and saves generated Control ID;
+  //    EvidenceModal shows required control read-only & leaves tested control selector unselected
+  let savedControlPayload = null;
+  const actionNoControl = {
+    status: 'ok',
+    issue: { key: 'INC-99', url: 'https://demo.invalid/browse/INC-99', kind: 'corrective-action', statusCategory: 'done', components: [], failureClass: { classId: 'stripe', name: 'Stripe timeout' }, controlId: null },
+    confirmationState: 'confirmed',
+    nextStep: 'reviewActions',
+    evidenceActions: [],
+    availableControls: [{ controlId: 'payment-request-validation', name: 'Payment request validation' }],
+    evidenceHistory: [],
+    ruleEvaluation: { status: 'Applied', wording: 'Applied · Not verified', reasons: ['INC-99 (missing control ID): Done without verification evidence'], counts: { incidents: 1, doneActions: 1, postmortems: 1, runbooks: 0, requiredControls: 1, verifiedControls: 0 } },
+    timeline: [],
+  };
+  const ctrlRenderer = await mountEntry('issue-panel.jsx', {
+    invoke: async (name, payload) => {
+      if (name === 'getPanelData') return actionNoControl;
+      if (name === 'getEditPermission') return { allowed: true, reason: null };
+      if (name === 'saveControl') {
+        savedControlPayload = payload;
+        return actionDoneUnverified;
+      }
+      return {};
+    },
+  });
+  const ctrlText = collectText(ctrlRenderer.toJSON());
+  assert.match(ctrlText, /Assign verification control/);
+  await act(async () => {
+    findButton(ctrlRenderer.toJSON(), '+ Create new control').props.onClick();
+    await flush();
+  });
+  await act(async () => {
+    findAll(ctrlRenderer.toJSON(), (n) => n.type === 'ui-Textfield' && n.props.id === 'new-control-name')[0]
+      .props.onChange({ target: { value: 'Stripe Circuit Breaker' } });
+    await flush();
+  });
+  assert.match(collectText(ctrlRenderer.toJSON()), /Generated Control ID: stripe-circuit-breaker/);
+  await act(async () => {
+    findButton(ctrlRenderer.toJSON(), 'Save control').props.onClick();
+    await flush();
+  });
+  assert.equal(savedControlPayload.controlName, 'Stripe Circuit Breaker');
+
+  // Open EvidenceModal after control saved -> required control read-only + tested control selector starts empty
+  await act(async () => {
+    findButton(ctrlRenderer.toJSON(), 'Add evidence').props.onClick();
+    await flush();
+  });
+  const evModalText = collectText(ctrlRenderer.toJSON());
+  assert.match(evModalText, /Required control for selected action \(read-only\)/);
+  assert.match(evModalText, /cache-warmup-schema-validation/);
+  const evControlSelect = findAll(ctrlRenderer.toJSON(), (n) => n.type === 'ui-Select' && n.props.id === 'ev-control')[0];
+  assert.equal(evControlSelect.props.value, null);
+  ctrlRenderer.unmount();
+
+  // 3. BUG-22 & BUG-24 Dashboard UI: full Challenged wording (no truncation) + all due date labels across tabs
+  const dashPayload = {
+    status: 'ok',
+    projectKey: 'INC',
+    summaryKpis: { totalClasses: 4, needsAttentionCount: 3, urgentCount: 2, notVerifiedCount: 1, verifiedCount: 1, unclassifiedIncidents: 0 },
+    classes: [
+      {
+        classId: 'db',
+        name: 'Database connection pool exhaustion',
+        status: 'Challenged',
+        wording: 'Challenged · Verified, then recurred',
+        source: 'manual',
+        sourceLabel: 'Manual attestation',
+        topReason: 'Verified on 2026-12-14 14:44 (Asia/Saigon, +07:00)',
+        needsAttention: true,
+        dueDate: '2026-12-14',
+        dueStatus: 'due_today',
+        actions: [{ key: 'INC-8', summary: 'Cap pool size', nextStep: 'reviewRecurrence', dueDate: '2026-12-14', dueStatus: 'due_today' }],
+      },
+      {
+        classId: 'stripe',
+        name: 'Stripe timeout',
+        status: 'Applied',
+        wording: 'Applied · Not verified',
+        topReason: 'Missing evidence',
+        needsAttention: true,
+        dueDate: '2026-12-20',
+        dueStatus: 'upcoming',
+        actions: [
+          { key: 'INC-3', summary: 'Circuit breaker', nextStep: 'addEvidence', dueDate: '2026-12-20', dueStatus: 'upcoming' },
+          { key: 'INC-4', summary: 'Retry guard', nextStep: 'addEvidence', overdueSince: '2026-12-01', dueDate: '2026-12-01', dueStatus: 'overdue' },
+        ],
+      },
+      {
+        classId: 'webhook',
+        name: 'Webhook signature failure',
+        status: 'Not identified',
+        wording: 'Recurring · No lesson recorded',
+        topReason: 'No postmortem',
+        needsAttention: true,
+        dueStatus: 'not_applicable',
+        actions: [],
+      },
+      {
+        classId: 'future',
+        name: 'Rate limiting',
+        status: 'Applied',
+        topReason: 'Upcoming due date',
+        needsAttention: true,
+        dueDate: '2026-12-20',
+        dueStatus: 'upcoming',
+        actions: [{ key: 'INC-21', summary: 'Add rate limiter', nextStep: 'addEvidence', dueDate: '2026-12-20', dueStatus: 'upcoming' }],
+      },
+      {
+        classId: 'auth',
+        name: 'Token refresh',
+        status: 'Applied',
+        wording: 'Applied · Not verified',
+        topReason: 'No due set',
+        needsAttention: true,
+        dueStatus: 'none',
+        actions: [{ key: 'INC-20', summary: 'Rotate key', nextStep: 'addEvidence', dueStatus: 'none' }],
+      },
+    ],
+    unconfirmedIncidents: [],
+  };
+  const dashRenderer = await mountEntry('project-dashboard.jsx', { invoke: async () => dashPayload });
+  const dashText = collectText(dashRenderer.toJSON());
+  assert.match(dashText, /Challenged · Verified, then recurred/);
+  assert.match(dashText, /Manual attestation/);
+  assert.match(dashText, /Due today \(2026-12-14\)/);
+  assert.match(dashText, /Overdue since 2026-12-01/);
+  assert.match(dashText, /Due 2026-12-20/);
+  assert.match(dashText, /No due date/);
+  assert.match(dashText, /\bN\/A\b/);
+
+  // Expand Stripe multi-action drawer -> shows both INC-3 Due 2026-12-20 and INC-4 Overdue since 2026-12-01
+  await act(async () => {
+    findButton(dashRenderer.toJSON(), 'Show 2 actions').props.onClick();
+    await flush();
+  });
+  const expandedDashText = collectText(dashRenderer.toJSON());
+  assert.match(expandedDashText, /Corrective actions \(2 actions\)/);
+  assert.match(expandedDashText, /INC-3/);
+  assert.match(expandedDashText, /Due 2026-12-20/);
+
+  // Switch to All tab -> full Challenged wording & Manual attestation still render cleanly
+  await act(async () => {
+    findAll(dashRenderer.toJSON(), (n) => n.type === 'ui-Tabs')[0].props.onChange(3);
+    await flush();
+  });
+  const allTabText = collectText(dashRenderer.toJSON());
+  assert.match(allTabText, /Challenged · Verified, then recurred/);
+  assert.match(allTabText, /Manual attestation/);
+  dashRenderer.unmount();
+
+  // 4. BUG-25 Dashboard UI: separates Status, Action & Due, and Latest incident clearly
+  const bug25Dash = {
+    status: 'ok',
+    projectKey: 'INC',
+    summaryKpis: { totalClasses: 4, needsAttentionCount: 3, urgentCount: 2, notVerifiedCount: 1, verifiedCount: 1, unclassifiedIncidents: 0 },
+    classes: [
+      {
+        classId: 'db',
+        name: 'Database connection pool exhaustion',
+        status: 'Challenged',
+        wording: 'Challenged · Verified, then recurred',
+        source: 'manual',
+        sourceLabel: 'Manual attestation',
+        topReason: 'INC-12 recurred',
+        needsAttention: true,
+        dueDate: null,
+        dueStatus: 'none',
+        dueActionKey: 'INC-8',
+        dueActionUrl: 'https://demo.invalid/browse/INC-8',
+        latestIncidentKey: 'INC-12',
+        latestIncidentUrl: 'https://demo.invalid/browse/INC-12',
+        counts: { incidents: 2, doneActions: 1 },
+        actions: [{ key: 'INC-8', url: 'https://demo.invalid/browse/INC-8', summary: 'Cap pool', nextStep: 'reviewRecurrence', dueStatus: 'none' }],
+      },
+      {
+        classId: 'stripe',
+        name: 'Stripe timeout',
+        status: 'Verified',
+        wording: 'Verified · with evidence link',
+        source: 'manual',
+        sourceLabel: 'Manual attestation',
+        topReason: 'Verified via #88',
+        needsAttention: false,
+        dueDate: null,
+        dueStatus: 'none',
+        dueActionKey: 'INC-3',
+        dueActionUrl: 'https://demo.invalid/browse/INC-3',
+        latestIncidentKey: 'INC-6',
+        latestIncidentUrl: 'https://demo.invalid/browse/INC-6',
+        counts: { incidents: 4, doneActions: 1 },
+        actions: [{ key: 'INC-3', url: 'https://demo.invalid/browse/INC-3', summary: 'Circuit breaker', nextStep: 'viewEvidence', dueStatus: 'none' }],
+      },
+      {
+        classId: 'cache',
+        name: 'Corrupted cache warm-up',
+        status: 'Applied',
+        wording: 'Applied · Not verified',
+        topReason: 'INC-11 Done without evidence',
+        needsAttention: true,
+        dueDate: '2026-12-15',
+        dueStatus: 'upcoming',
+        dueActionKey: 'INC-11',
+        dueActionUrl: 'https://demo.invalid/browse/INC-11',
+        latestIncidentKey: null,
+        latestIncidentUrl: null,
+        counts: { incidents: 0, doneActions: 1 },
+        actions: [{ key: 'INC-11', url: 'https://demo.invalid/browse/INC-11', summary: 'Schema validation', nextStep: 'addEvidence', dueDate: '2026-12-15', dueStatus: 'upcoming' }],
+      },
+      {
+        classId: 'webhook',
+        name: 'Webhook signature failure',
+        status: 'Not identified',
+        wording: 'Recurring · No lesson recorded',
+        topReason: '2 recurring incidents',
+        needsAttention: true,
+        dueStatus: 'not_applicable',
+        dueActionKey: null,
+        dueActionUrl: null,
+        latestIncidentKey: 'INC-10',
+        latestIncidentUrl: 'https://demo.invalid/browse/INC-10',
+        counts: { incidents: 2, doneActions: 0 },
+        actions: [],
+      },
+    ],
+    unconfirmedIncidents: [],
+  };
+  const b25Renderer = await mountEntry('project-dashboard.jsx', { invoke: async () => bug25Dash });
+  const b25Table = findAll(b25Renderer.toJSON(), (n) => n.type === 'ui-DynamicTable')[0];
+  assert.deepEqual(
+    b25Table.props.head.cells.map((c) => c.content),
+    ['Failure class', 'Status', 'Action & Due', 'Next step', 'Latest incident'],
+  );
+  const b25Text = collectText(b25Renderer.toJSON());
+  // Database: INC-8 paired with No due date in Action & Due; INC-12 in Latest incident
+  assert.match(b25Text, /INC-8\s+↗ No due date/);
+  assert.match(b25Text, /INC-12\s+↗/);
+  // Cache: INC-11 paired with Due 2026-12-15 and `—` in Latest incident
+  assert.match(b25Text, /INC-11\s+↗ Due 2026-12-15/);
+  assert.match(b25Text, / —/);
+  // Switch to All tab -> Stripe shows INC-3 paired with No due date and INC-6 in Latest incident
+  await act(async () => {
+    findAll(b25Renderer.toJSON(), (n) => n.type === 'ui-Tabs')[0].props.onChange(3);
+    await flush();
+  });
+  assert.match(collectText(b25Renderer.toJSON()), /INC-3\s+↗ No due date/);
+  assert.match(collectText(b25Renderer.toJSON()), /INC-6\s+↗/);
+
+  // UX-11D: Next step stays crisp initially and toggles full topReason on click
+  assert.doesNotMatch(collectText(b25Renderer.toJSON()), /INC-12 recurred/);
+  await act(async () => {
+    findButton(b25Renderer.toJSON(), 'Details').props.onClick();
+    await flush();
+  });
+  assert.match(collectText(b25Renderer.toJSON()), /INC-12 recurred/);
+  assert.ok(findButton(b25Renderer.toJSON(), 'Hide details'));
+  b25Renderer.unmount();
+});
+
+test('UX-11A, UX-11B, UX-11C UI interactions: relation explanation, collapsible incident group, Current issue highlight even when collapsed', async () => {
+  const stripeConfirmedPanel = {
+    status: 'ok',
+    issue: {
+      key: 'INC-6',
+      url: 'https://demo.invalid/browse/INC-6',
+      kind: 'incident',
+      components: ['payment-service'],
+      failureClass: { classId: 'stripe-timeout', name: 'Stripe timeout after retry exhausted' },
+    },
+    confirmationState: 'confirmed',
+    nextStep: 'viewEvidence',
+    evidenceActions: [{ value: 'INC-3', label: 'INC-3 · Circuit breaker · stripe-circuit-breaker', controlId: 'stripe-circuit-breaker' }],
+    evidenceHistory: [],
+    ruleEvaluation: {
+      status: 'Verified',
+      wording: 'Verified · with evidence link',
+      reasons: ['Verified on 2026-12-14 14:44 (Asia/Saigon, +07:00) via "Fault Injection #88"'],
+      counts: { incidents: 4, doneActions: 1, postmortems: 1, runbooks: 1, requiredControls: 1, verifiedControls: 1 },
+    },
+    timeline: [
+      { date: '2026-12-10', kind: 'incident', keyOrId: 'INC-6', title: 'Checkout retry exhaustion', url: 'https://demo.invalid/browse/INC-6', statusLabel: 'Open' },
+      { date: '2026-07-13', kind: 'postmortem', keyOrId: 'PM-01', title: 'Postmortem: Stripe API timeout', statusLabel: 'Updated 2026-07-13' },
+      { date: '2026-07-23', kind: 'corrective-action', keyOrId: 'INC-3', title: 'Add circuit breaker', statusLabel: 'Done' },
+      { date: '2026-12-11', kind: 'incident', keyOrId: 'INC-13', title: 'Grouped repeat 1', statusLabel: 'Open' },
+      { date: '2026-12-13', kind: 'incident', keyOrId: 'INC-16', title: 'Grouped repeat 2', statusLabel: 'Open' },
+      { date: '2026-12-13', kind: 'incident', keyOrId: 'INC-17', title: 'Grouped repeat 3', statusLabel: 'Open' },
+      { date: '2026-12-14 14:44 (Asia/Saigon, +07:00)', kind: 'evidence', keyOrId: 'INC-3 · Evidence', title: 'Fault Injection #88', statusLabel: 'PASS' },
+    ],
+  };
+
+  const renderer = await mountEntry('issue-panel.jsx', { invoke: async () => stripeConfirmedPanel });
+  const initialText = collectText(renderer.toJSON());
+
+  // UX-11A context block
+  assert.match(initialText, /Shared history for confirmed failure class "Stripe timeout after retry exhausted"/);
+  // UX-11C Current issue INC-6 stays visible & labeled even though it's the earliest entry while earlier entries are collapsed!
+  assert.match(initialText, /Current issue/);
+  assert.match(initialText, /INC-6: Checkout retry exhaustion/);
+  // UX-11B incident group collapsed by default with count and date range
+  assert.match(initialText, /3 incidents \(2026-12-11 – 2026-12-13\)/);
+  assert.doesNotMatch(initialText, /Grouped repeat 1/);
+
+  // Expand the incident group individually
+  await act(async () => {
+    findButton(renderer.toJSON(), 'Expand').props.onClick();
+    await flush();
+  });
+  const afterExpandGroup = collectText(renderer.toJSON());
+  assert.match(afterExpandGroup, /Grouped repeat 1/);
+  assert.match(afterExpandGroup, /Grouped repeat 3/);
+  renderer.unmount();
+
+  // Also test on corrective action INC-3 -> Current issue highlights INC-3
+  const inc3Panel = {
+    ...stripeConfirmedPanel,
+    issue: { ...stripeConfirmedPanel.issue, key: 'INC-3', kind: 'corrective-action' },
+  };
+  const inc3Renderer = await mountEntry('issue-panel.jsx', { invoke: async () => inc3Panel });
+  await act(async () => {
+    findButton(inc3Renderer.toJSON(), 'Show').props.onClick();
+    await flush();
+  });
+  const inc3Text = collectText(inc3Renderer.toJSON());
+  assert.match(inc3Text, /Confirmed in class/);
+  assert.match(inc3Text, /Current issue/);
+  assert.match(inc3Text, /INC-3: Add circuit breaker/);
+  inc3Renderer.unmount();
 });

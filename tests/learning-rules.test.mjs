@@ -11,6 +11,7 @@ import assert from 'node:assert/strict';
 import {
   buildTimelineEvents,
   evaluateLearningStatus,
+  formatDisplayDate,
   validateEvidenceSubmission,
 } from '../src/rules/learning-rules.js';
 import {
@@ -592,4 +593,71 @@ test('Same-day timestamps: evidence verified after incident stays Verified and s
   const events = buildTimelineEvents({ target: inc3, relatedIssues: [inc13], pages: [] });
   assert.equal(events[1].keyOrId, 'INC-13');
   assert.equal(events[2].keyOrId, 'INC-3 · Evidence');
+});
+
+test('BUG-23: formatDisplayDate & evaluateLearningStatus convert UTC timestamps to viewer timezone with label while preserving UTC storage and recurrence checks', () => {
+  // Date-only values stay untouched
+  assert.equal(formatDisplayDate('2026-12-14', 'Asia/Saigon'), '2026-12-14');
+  // Explicit Asia/Saigon displays local time + explicit zone label
+  assert.equal(
+    formatDisplayDate('2026-12-14T07:44:00Z', 'Asia/Saigon'),
+    '2026-12-14 14:44 (Asia/Saigon, +07:00)',
+  );
+  // Day rollover forward (UTC evening -> next calendar day in Ho Chi Minh) & backward (UTC early morning -> previous day in New York)
+  assert.equal(
+    formatDisplayDate('2026-12-14T18:30:00Z', 'Asia/Ho_Chi_Minh'),
+    '2026-12-15 01:30 (Asia/Ho_Chi_Minh, +07:00)',
+  );
+  assert.equal(
+    formatDisplayDate('2026-12-14T02:30:00Z', 'America/New_York'),
+    '2026-12-13 21:30 (America/New_York, -05:00)',
+  );
+  // Explicit UTC includes (UTC)
+  assert.equal(formatDisplayDate('2026-12-14T07:44:00Z', 'UTC'), '2026-12-14 07:44 (UTC)');
+
+  // Underlying verification & recurrence comparisons still compare exact UTC instants
+  const evTime = '2026-12-14T14:44:00+07:00'; // 07:44Z
+  const priorIncident = {
+    status: 'ok',
+    key: 'INC-6',
+    kind: 'incident',
+    statusCategory: 'new',
+    occurredAt: '2026-12-14T06:00:00.000Z',
+  };
+  const actionDone = {
+    status: 'ok',
+    key: 'INC-3',
+    kind: 'corrective-action',
+    statusCategory: 'done',
+    controlId: 'stripe-circuit-breaker',
+    occurredAt: '2026-07-23',
+    evidence: [
+      {
+        title: 'Fault Injection #88',
+        url: 'https://ci.example.com/88',
+        controlId: 'stripe-circuit-breaker',
+        result: 'PASS',
+        reviewer: 'Lead',
+        executedAt: evTime,
+        recordedAt: '2026-12-14T07:45:00Z',
+      },
+    ],
+  };
+
+  const saigonEval = evaluateLearningStatus({
+    target: priorIncident,
+    relatedIssues: [actionDone],
+    pages: [],
+    timeZone: 'Asia/Saigon',
+  });
+  const nyEval = evaluateLearningStatus({
+    target: priorIncident,
+    relatedIssues: [actionDone],
+    pages: [],
+    timeZone: 'America/New_York',
+  });
+  assert.equal(saigonEval.status, 'Verified');
+  assert.equal(nyEval.status, 'Verified');
+  assert.match(saigonEval.reasons[0], /2026-12-14 14:44 \(Asia\/Saigon, \+07:00\)/);
+  assert.match(nyEval.reasons[0], /2026-12-14 02:44 \(America\/New_York, -05:00\)/);
 });

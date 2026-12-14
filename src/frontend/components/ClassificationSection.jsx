@@ -40,6 +40,7 @@ export default function ClassificationSection({
   issueKey,
   confirmationState,
   suggestedClasses = [],
+  timeZone = null,
   onUpdated,
   onCancelEdit,
 }) {
@@ -103,7 +104,11 @@ export default function ClassificationSection({
     setSubmitting(true);
     setActionError('');
     try {
-      const updated = await invoke('confirmClass', { classId, name });
+      const updated = await invoke('confirmClass', {
+        classId,
+        name,
+        ...(timeZone ? { timeZone } : {}),
+      });
       setSelectedClassOption(null);
       setCustomClassName('');
       setShowCustomClass(false);
@@ -120,7 +125,9 @@ export default function ClassificationSection({
     setSubmitting(true);
     setActionError('');
     try {
-      const updated = await invoke('clearClass');
+      const updated = await invoke('clearClass', {
+        ...(timeZone ? { timeZone } : {}),
+      });
       setSelectedClassOption(null);
       setCustomClassName('');
       setShowCustomClass(false);

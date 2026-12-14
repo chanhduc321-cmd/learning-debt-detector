@@ -16,12 +16,14 @@ resolver.define('getDashboardData', async (req) => {
   console.log(`[dashboard:getDashboardData] projectKey=${projectKey} siteUrl=${siteUrl || '(none)'}`);
   const zone = req.payload?.timeZone;
   let today;
-  if (typeof zone === 'string') {
+  let validZone = 'UTC';
+  if (typeof zone === 'string' && zone.trim()) {
     try {
-      today = new Intl.DateTimeFormat('en-CA', { timeZone: zone }).format(new Date());
+      today = new Intl.DateTimeFormat('en-CA', { timeZone: zone.trim() }).format(new Date());
+      validZone = zone.trim();
     } catch { /* An invalid display preference falls back to UTC. */ }
   }
-  return loadProjectDashboard(projectKey, siteUrl, today);
+  return loadProjectDashboard(projectKey, siteUrl, today, validZone);
 });
 
 export const handler = resolver.getDefinitions();

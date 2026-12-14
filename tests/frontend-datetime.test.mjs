@@ -108,6 +108,16 @@ test('UX-03A1 datetime: rejects nonexistent spring-forward DST gap time and form
 
   const formatted = formatTimestampInZone('2026-12-13T07:00:00.000Z', 'Asia/Ho_Chi_Minh');
   assert.match(formatted, /^2026-12-13 14:00 \(\+07:00\)$/);
+
+  // Blank time defaults to 00:00 in the target timezone while preserving future-time checks
+  const blankTime = buildExecutionIso({
+    date: '2026-12-13',
+    time: '',
+    timeZone: 'Asia/Ho_Chi_Minh',
+    nowMs: Date.parse('2026-12-13T10:00:00Z'),
+  });
+  assert.equal(blankTime.ok, true);
+  assert.equal(blankTime.iso, '2026-12-13T00:00:00+07:00');
 });
 
 test('P1-06 timezone separation: waits for slow Jira profile, requires explicit device confirmation, and honors Jira TZ over UTC device', () => {

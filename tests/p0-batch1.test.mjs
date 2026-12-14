@@ -29,7 +29,7 @@ const hooks = registerHooks({
 });
 
 const { attachVerificationEvidence } = await import('../src/services/atlassian-data.js');
-const { getLearningTimeline } = await import('../src/rovo-agent.js');
+const { getLearningTimeline, suggestRunbookUpdate } = await import('../src/rovo-agent.js');
 const {
   buildTimelineEvents,
   evaluateLearningStatus,
@@ -182,9 +182,16 @@ test('BUG-08 (T05): restricted Confluence pages redact title and URL across time
   assert.equal(result.ruleEvaluation.status, 'Insufficient access');
   assert.equal(result.confluencePages[0].title, 'Restricted Confluence page');
   assert.equal(result.confluencePages[0].url, null);
+  assert.equal(result.confluencePages[0].pageId, undefined);
   assert.equal(result.relatedIssues[0].remoteLinks, undefined);
   assert.doesNotMatch(JSON.stringify(result), /Confidential/);
   assert.doesNotMatch(JSON.stringify(result), /spaces\/SEC/);
+  assert.doesNotMatch(JSON.stringify(result), /999888/);
+
+  const runbookResult = await suggestRunbookUpdate({ issueKey: 'INC-6' });
+  assert.equal(runbookResult.insufficientAccessPages[0].title, 'Restricted Confluence page');
+  assert.equal(runbookResult.insufficientAccessPages[0].pageId, undefined);
+  assert.doesNotMatch(JSON.stringify(runbookResult), /999888/);
 
   const events = buildTimelineEvents({
     target: { status: 'ok', key: 'INC-6', kind: 'incident', summary: 'Timeout', occurredAt: '2026-12-10' },
@@ -192,7 +199,118 @@ test('BUG-08 (T05): restricted Confluence pages redact title and URL across time
   });
   const blockedRow = events.find((e) => e.kind === 'insufficient_access');
   assert.equal(blockedRow.title, 'Restricted Confluence page');
+  assert.equal(blockedRow.keyOrId, 'Restricted page');
   assert.equal(blockedRow.url, null);
+  assert.doesNotMatch(JSON.stringify(blockedRow), /999888/);
+});
+
+test('BUG-26 & BUG-27: Rovo locks verdict to Insufficient access without pageId leak and keeps Dec 11/13 incidents prior to Dec 14 PASS #88', async () => {
+  const jiraSetup = (pmBlocked) => {
+    globalThis.p0Batch1Confluence = async (reqPath) => {
+      if (reqPath.includes('3899665') && pmBlocked) {
+        return new Response(null, { status: 403 });
+      }
+      if (reqPath.includes('3899665')) {
+        return Response.json({
+          id: '3899665',
+          title: 'PM-01: Stripe API timeout',
+          spaceId: 'space-ops',
+          version: { createdAt: '2026-12-01T00:00:00Z' },
+          _links: { webui: '/wiki/spaces/OPS/pages/3899665' },
+          body: { storage: { value: '<p>Postmortem content</p>' } },
+        });
+      }
+      return Response.json({ value: null });
+    };
+
+    globalThis.p0Batch1Jira = createJiraRouter({
+      issues: {
+        'INC-6': {
+          key: 'INC-6',
+          fields: {
+            summary: 'Stripe timeout',
+            project: { key: 'INC' },
+            labels: ['incident'],
+            created: '2026-12-10T00:00:00Z',
+            issuelinks: [{ outwardIssue: { key: 'INC-3' } }],
+          },
+        },
+        'INC-13': {
+          key: 'INC-13',
+          fields: { summary: 'Dec 11 incident', project: { key: 'INC' }, labels: ['incident'], created: '2026-12-11T09:00:00Z' },
+        },
+        'INC-16': {
+          key: 'INC-16',
+          fields: { summary: 'Dec 13 incident A', project: { key: 'INC' }, labels: ['incident'], created: '2026-12-13T09:00:00Z' },
+        },
+        'INC-17': {
+          key: 'INC-17',
+          fields: { summary: 'Dec 13 incident B', project: { key: 'INC' }, labels: ['incident'], created: '2026-12-13T10:00:00Z' },
+        },
+        'INC-3': {
+          key: 'INC-3',
+          fields: {
+            summary: 'Circuit breaker action',
+            project: { key: 'INC' },
+            labels: ['corrective-action'],
+            status: { statusCategory: { key: 'done' } },
+          },
+        },
+      },
+      properties: {
+        'INC-6:ldd.failureClass': { classId: 'stripe-timeout', name: 'Stripe timeout' },
+        'INC-13:ldd.failureClass': { classId: 'stripe-timeout', name: 'Stripe timeout' },
+        'INC-16:ldd.failureClass': { classId: 'stripe-timeout', name: 'Stripe timeout' },
+        'INC-17:ldd.failureClass': { classId: 'stripe-timeout', name: 'Stripe timeout' },
+        'INC-3:ldd.failureClass': { classId: 'stripe-timeout', name: 'Stripe timeout', controlId: 'stripe-circuit-breaker' },
+        'INC-3:ldd.evidence': [
+          {
+            evidenceId: 'ev-88',
+            controlId: 'stripe-circuit-breaker',
+            title: 'Fault Injection #88',
+            url: 'https://ci.example.com/88',
+            runId: 'payment-service/88',
+            result: 'PASS',
+            reviewer: 'Lead',
+            executedAt: '2026-12-14T07:44:00Z',
+            recordedAt: '2026-12-14T07:45:00Z',
+          },
+        ],
+      },
+      remoteLinks: {
+        'INC-3': [
+          {
+            object: {
+              title: 'PM-01: Stripe API timeout',
+              url: `${site}/wiki/spaces/OPS/pages/3899665`,
+            },
+          },
+        ],
+      },
+    });
+  };
+
+  // Case A: PM-01 blocked -> Insufficient access, no 3899665 leak, individual PASS not presented as Verified or Challenged
+  jiraSetup(true);
+  const blocked = await getLearningTimeline({ issueKey: 'INC-6' });
+  assert.equal(blocked.ruleEvaluation.status, 'Insufficient access');
+  assert.equal(blocked.authoritativeVerdict.status, 'Insufficient access');
+  assert.equal(blocked.authoritativeVerdict.isVerified, false);
+  assert.equal(blocked.authoritativeVerdict.isChallenged, false);
+  assert.equal(blocked.authoritativeVerdict.mustNotOverrideStatus, true);
+  assert.deepEqual(blocked.authoritativeVerdict.postVerificationRecurrences, []);
+  assert.equal(blocked.ruleEvaluation.controlCoverage[0].verified, false);
+  assert.equal(blocked.ruleEvaluation.controlCoverage[0].individualRunPassed, true);
+  assert.doesNotMatch(JSON.stringify(blocked), /3899665/);
+
+  // Case B: PM-01 accessible -> Verified, NOT Challenged (Dec 11 & Dec 13 occurred BEFORE Dec 14 #88)
+  jiraSetup(false);
+  const allowed = await getLearningTimeline({ issueKey: 'INC-6' });
+  assert.equal(allowed.ruleEvaluation.status, 'Verified');
+  assert.equal(allowed.authoritativeVerdict.status, 'Verified');
+  assert.equal(allowed.authoritativeVerdict.isVerified, true);
+  assert.equal(allowed.authoritativeVerdict.isChallenged, false);
+  assert.deepEqual(allowed.authoritativeVerdict.postVerificationRecurrences, []);
 });
 
 test('BUG-06 (T05): Jira 403 on linked issue yields Insufficient access with redacted timeline entry', async () => {

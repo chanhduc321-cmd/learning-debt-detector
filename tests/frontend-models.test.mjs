@@ -8,6 +8,11 @@ import {
   FIXTURE_PANEL_NOT_IDENTIFIED_INC9,
   FIXTURE_PANEL_UNCONFIRMED_INC6,
 } from '../src/frontend/fixtures/ux-fixtures.js';
+import {
+  buildControlCatalog,
+  resolveNewControlId,
+  slugifyControlName,
+} from '../src/rules/failure-class-catalog.js';
 import { EN } from '../src/frontend/i18n/en.js';
 import {
   computeDashboardMetrics,
@@ -26,6 +31,7 @@ import {
 } from '../src/frontend/lib/evidence-validation.js';
 import {
   derivePanelViewModel,
+  groupTimelineEvents,
   isPendingWriteSynchronized,
   resolveSourceLabel,
 } from '../src/frontend/lib/panel-model.js';
@@ -300,7 +306,8 @@ test('UX-03A1 / UX-03A2 draft reset, validation, field error mapping, and dashbo
   assert.equal(d1.result, '');
   const d2 = createEmptyEvidenceDraft({ value: 'INC-15', controlId: 'ctrl-b' });
   assert.equal(d2.actionKey, 'INC-15');
-  assert.equal(d2.controlId, 'ctrl-b');
+  assert.equal(d2.expectedControlId, 'ctrl-b');
+  assert.equal(d2.controlId, '');
 
   const invalid = validateEvidenceDraft(
     {
@@ -338,4 +345,185 @@ test('UX-03A1 / UX-03A2 draft reset, validation, field error mapping, and dashbo
     'needs_attention',
   );
   assert.deepEqual(exited, ['Alpha tied due class']);
+});
+
+test('BUG-19 learningProgress items include semantic iconGlyph and iconColor per status', () => {
+  const mkPanel = (status) => ({
+    status: 'ok',
+    issue: { key: 'PAY-1', url: 'https://demo.invalid/browse/PAY-1', components: [], failureClass: { classId: 't', name: 't' } },
+    confirmationState: 'confirmed',
+    nextStep: 'viewEvidence',
+    evidenceActions: [],
+    evidenceHistory: [],
+    ruleEvaluation: { status, wording: status, reasons: [], counts: {} },
+    timeline: [],
+  });
+
+  const verified = derivePanelViewModel(mkPanel('Verified')).learningProgress.items;
+  assert.deepEqual(verified.map((s) => s.iconGlyph), ['status-success', 'status-success', 'status-success']);
+
+  const challenged = derivePanelViewModel(mkPanel('Challenged')).learningProgress.items;
+  assert.deepEqual(challenged.map((s) => s.iconGlyph), ['status-success', 'status-success', 'status-error']);
+  assert.equal(challenged[2].iconColor, 'color.icon.danger');
+
+  const applied = derivePanelViewModel(mkPanel('Applied')).learningProgress.items;
+  assert.deepEqual(applied.map((s) => s.iconGlyph), ['status-success', 'status-success', 'clock']);
+  assert.equal(applied[2].iconColor, 'color.icon.warning');
+
+  const notIdentified = derivePanelViewModel(mkPanel('Not identified')).learningProgress.items;
+  assert.deepEqual(notIdentified.map((s) => s.iconGlyph), ['clock', 'clock', 'clock']);
+  assert.equal(notIdentified[0].iconColor, 'color.icon.warning');
+  assert.equal(notIdentified[1].iconColor, 'color.icon.subtle');
+});
+
+test('BUG-20 control slug, uniqueness collision suffix, and catalog builder', () => {
+  assert.equal(slugifyControlName('Stripe Circuit Breaker!'), 'stripe-circuit-breaker');
+  assert.equal(slugifyControlName('Giới hạn kết nối DB'), 'gioi-han-ket-noi-db');
+
+  const existing = [
+    { controlId: 'stripe-circuit-breaker', name: 'Stripe Circuit Breaker', classId: 'stripe', sampleKeys: ['INC-3'] },
+  ];
+  assert.deepEqual(resolveNewControlId('stripe circuit breaker', existing), {
+    controlId: 'stripe-circuit-breaker',
+    name: 'Stripe Circuit Breaker',
+    reusedExisting: true,
+  });
+  assert.deepEqual(resolveNewControlId('Stripe / Circuit Breaker?', existing), {
+    controlId: 'stripe-circuit-breaker-2',
+    name: 'Stripe / Circuit Breaker?',
+    reusedExisting: false,
+  });
+
+  const catalog = buildControlCatalog(existing, [
+    {
+      status: 'ok',
+      key: 'INC-8',
+      controlId: 'db-pool-cap',
+      controlName: 'DB Pool Cap',
+      failureClass: { classId: 'db' },
+      evidence: [{ controlId: 'payment-request-validation' }],
+    },
+  ]);
+  assert.deepEqual(
+    catalog.map((c) => c.controlId),
+    ['db-pool-cap', 'payment-request-validation', 'stripe-circuit-breaker'],
+  );
+});
+
+test('BUG-23 & BUG-24 panel UTC localization and dashboard due status preservation', () => {
+  const vm = derivePanelViewModel(
+    {
+      status: 'ok',
+      issue: { key: 'INC-6', url: 'https://demo.invalid/browse/INC-6', failureClass: { classId: 'c1', name: 'C1' } },
+      confirmationState: 'confirmed',
+      nextStep: 'viewEvidence',
+      evidenceActions: [],
+      evidenceHistory: [],
+      ruleEvaluation: {
+        status: 'Verified',
+        wording: 'Verified · with evidence link',
+        reasons: ['Verified on 2026-12-14 07:44 (UTC) via "Run #88"'],
+        counts: { requiredControls: 1, verifiedControls: 1 },
+      },
+      timeline: [{ date: '2026-12-14 18:30 (UTC)', timestamp: '2026-12-14T18:30:00Z', kind: 'evidence', keyOrId: 'INC-3 · Evidence', title: 'Run #89', statusLabel: 'PASS' }],
+    },
+    { timeZone: 'Asia/Saigon' },
+  );
+  assert.match(vm.headline, /2026-12-14 14:44 \(Asia\/Saigon, \+07:00\)/);
+  assert.equal(vm.timeline[0].date, '2026-12-15 01:30 (Asia/Saigon, +07:00)');
+
+  const ranked = rankDashboardClasses(
+    [
+      { classId: 'today', name: 'Today', status: 'Applied', dueDate: '2026-12-14', dueStatus: 'due_today', actions: [{ key: 'A-1', dueDate: '2026-12-14', dueStatus: 'due_today', nextStep: 'addEvidence' }] },
+      { classId: 'future', name: 'Future', status: 'Applied', dueDate: '2026-12-20', dueStatus: 'upcoming', actions: [{ key: 'A-2', dueDate: '2026-12-20', dueStatus: 'upcoming', nextStep: 'addEvidence' }] },
+      { classId: 'na', name: 'No Action', status: 'Not identified', actions: [] },
+      { classId: 'rest', name: 'Restricted', status: 'Insufficient access', actions: [] },
+    ],
+    { todayDate: '2026-12-14' },
+  );
+  const byId = new Map(ranked.map((c) => [c.classId, c]));
+  assert.equal(byId.get('today').dueStatus, 'due_today');
+  assert.equal(byId.get('today').dueDate, '2026-12-14');
+  assert.equal(byId.get('today').dueActionKey, 'A-1');
+  assert.equal(byId.get('future').dueStatus, 'upcoming');
+  assert.equal(byId.get('future').dueDate, '2026-12-20');
+  assert.equal(byId.get('future').dueActionKey, 'A-2');
+  assert.equal(byId.get('na').dueStatus, 'not_applicable');
+  assert.equal(byId.get('na').dueActionKey, null);
+  assert.equal(byId.get('rest').dueStatus, 'restricted');
+
+  // BUG-25: Cache with 0 incidents never exposes action key as latestIncidentKey
+  const cacheClass = rankDashboardClasses(
+    [
+      {
+        classId: 'cache',
+        name: 'Corrupted cache',
+        status: 'Applied',
+        counts: { incidents: 0, doneActions: 1 },
+        targetActionKey: 'INC-11',
+        targetActionUrl: 'https://demo.invalid/browse/INC-11',
+        latestIncidentKey: 'INC-11',
+        latestIncidentUrl: 'https://demo.invalid/browse/INC-11',
+        dueStatus: 'none',
+      },
+    ],
+    { todayDate: '2026-12-14' },
+  );
+  assert.equal(cacheClass[0].dueActionKey, 'INC-11');
+  assert.equal(cacheClass[0].latestIncidentKey, null);
+  assert.equal(cacheClass[0].latestIncidentUrl, null);
+});
+
+test('UX-11A, UX-11B, UX-11C: timelineContext, incident grouping, Current issue preservation, and zero restricted leak', () => {
+  const unconfirmedVm = derivePanelViewModel(FIXTURE_PANEL_UNCONFIRMED_INC6);
+  assert.equal(unconfirmedVm.timelineContext.confirmed, false);
+  assert.match(unconfirmedVm.timelineContext.explanation, /hints only/i);
+  assert.equal(unconfirmedVm.timeline[0].isCurrentIssue, true);
+  assert.equal(unconfirmedVm.timeline[0].relationTag, EN.panel.relationCurrentTicket);
+
+  const confirmedPanel = {
+    status: 'ok',
+    issue: {
+      key: 'INC-6',
+      url: 'https://demo.invalid/browse/INC-6',
+      components: ['payment-service'],
+      failureClass: { classId: 'stripe-timeout', name: 'Stripe timeout after retry exhausted' },
+    },
+    confirmationState: 'confirmed',
+    nextStep: 'viewEvidence',
+    evidenceActions: [],
+    evidenceHistory: [],
+    ruleEvaluation: { status: 'Verified', wording: 'Verified · with evidence link', reasons: [], counts: { incidents: 4, doneActions: 1, postmortems: 1, runbooks: 1, requiredControls: 1, verifiedControls: 1 } },
+    timeline: [
+      { date: '2026-07-13', kind: 'postmortem', keyOrId: 'PM-01', title: 'Postmortem: Stripe timeout', statusLabel: 'Updated 2026-07-13' },
+      { date: '2026-07-23', kind: 'corrective-action', keyOrId: 'INC-3', title: 'Add circuit breaker', statusLabel: 'Done' },
+      { date: '2026-12-10', kind: 'incident', keyOrId: 'INC-6', title: 'Current checkout failure', statusLabel: 'Open' },
+      { date: '2026-12-11', kind: 'incident', keyOrId: 'INC-13', title: 'Repeat timeout 1', statusLabel: 'Open' },
+      { date: '2026-12-13', kind: 'incident', keyOrId: 'INC-16', title: 'Repeat timeout 2', statusLabel: 'Open' },
+      { date: '2026-12-14 14:44 (Asia/Saigon, +07:00)', kind: 'evidence', keyOrId: 'INC-3 · Evidence', title: 'Fault Injection #88', statusLabel: 'PASS' },
+      { date: '', kind: 'insufficient_access', keyOrId: 'Restricted page', title: 'Restricted Confluence page', url: null, statusLabel: 'Insufficient access' },
+    ],
+  };
+
+  const vm = derivePanelViewModel(confirmedPanel, { timeZone: 'Asia/Saigon' });
+  assert.equal(vm.timelineContext.confirmed, true);
+  assert.equal(vm.timelineContext.className, 'Stripe timeout after retry exhausted');
+  assert.deepEqual(vm.timelineContext.components, ['payment-service']);
+  assert.match(vm.timelineContext.explanation, /Stripe timeout after retry exhausted/);
+
+  // Restricted item must keep relationTag null and never expose private details
+  const restrictedItem = vm.timeline.find((t) => t.kind === 'insufficient_access');
+  assert.equal(restrictedItem.relationTag, null);
+  assert.equal(restrictedItem.isCurrentIssue, false);
+
+  const grouped = groupTimelineEvents(vm.timeline);
+  // Expect: PM-01 (item), INC-3 (item), INC-6 (standalone item because Current issue!), [INC-13 + INC-16] (group of 2), Evidence #88 (item), Restricted (item)
+  assert.equal(grouped.length, 6);
+  assert.equal(grouped[2].type, 'item');
+  assert.equal(grouped[2].item.isCurrentIssue, true);
+  assert.equal(grouped[3].type, 'incident-group');
+  assert.equal(grouped[3].count, 2);
+  assert.equal(grouped[3].dateRangeLabel, '2026-12-11 – 2026-12-13');
+  assert.equal(grouped[4].type, 'item');
+  assert.equal(grouped[4].item.relationTag, EN.panel.relationActionEvidence);
 });
